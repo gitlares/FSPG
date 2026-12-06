@@ -29,6 +29,18 @@ struct PGToolConnection: Sendable, Equatable {
     var sslMode: SSLMode
     /// CA bundle for verify-ca / verify-full (`PGSSLROOTCERT`), `nil` for libpq's default.
     var sslRootCertPath: String? = nil
+    /// Dial a forwarded socket while using `host` for TLS verification.
+    var hostAddress: String? = nil
+
+    var databaseArgument: String {
+        // libpq treats values containing "=" and PostgreSQL URLs as conninfo.
+        // Keep database names literal even when they resemble a connection string.
+        guard database.contains("=") || database.hasPrefix("postgresql://") || database.hasPrefix("postgres://")
+        else { return database }
+        let escaped = database.replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "'", with: "\\'")
+        return "dbname='\(escaped)'"
+    }
 
     /// The value `pg_dump`/`psql` expect in `PGSSLMODE`.
     var pgSSLMode: String {
@@ -40,6 +52,43 @@ struct PGToolConnection: Sendable, Equatable {
         case .verifyFull: return "verify-full"
         }
     }
+}
+
+struct CloneConnection: Sendable {
+    let profile: ConnectionProfile
+    let password: String?
+    let sshPassword: String?
+}
+
+struct DatabaseCloneRequest: Sendable {
+    let source: CloneConnection
+    /// The profile's existing database is used to issue CREATE DATABASE.
+    let destination: CloneConnection
+    let newDatabase: String
+    let preserveAccess: Bool
+}
+
+enum DatabaseCloneProgress: Sendable {
+    case connecting
+    case exporting
+    case creating
+    case restoring
+    case line(String)
+
+    var title: String {
+        switch self {
+        case .connecting: "Checking connections…"
+        case .exporting: "Exporting source database…"
+        case .creating: "Creating destination database…"
+        case .restoring: "Restoring schema and data…"
+        case .line: ""
+        }
+    }
+}
+
+struct DatabaseCloneError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
 
 /// `pg_dump` output format (`-F`). Plain produces a SQL script restorable with
@@ -155,6 +204,7 @@ struct ExportOptions: Sendable, Equatable {
     var includeLargeObjects = true
     var quoteAllIdentifiers = false
     var noTablespaces = false
+    var noReplication = false
     var compressionLevel = 0 // 0 = pg_dump default; only used for archive formats
     var encoding = "" // empty = server default
     var verbose = true // surfaces per-object progress on stderr
@@ -205,6 +255,7 @@ struct ExportOptions: Sendable, Equatable {
         if !includeLargeObjects { args.append("--no-large-objects") }
         if quoteAllIdentifiers { args.append("--quote-all-identifiers") }
         if noTablespaces { args.append("--no-tablespaces") }
+        if noReplication { args += ["--no-publications", "--no-subscriptions"] }
         if format.supportsCompression, compressionLevel > 0 {
             args.append("--compress=\(compressionLevel)")
         }
@@ -212,7 +263,7 @@ struct ExportOptions: Sendable, Equatable {
         if verbose { args.append("--verbose") }
 
         args.append("--file=\(outputPath)")
-        args.append("--dbname=\(connection.database)")
+        args.append("--dbname=\(connection.databaseArgument)")
         return args
     }
 }
@@ -237,7 +288,7 @@ struct ImportOptions: Sendable, Equatable {
             "--username=\(connection.username)",
             "--no-password", // never prompt for a password
             "--no-psqlrc", // ignore ~/.psqlrc so imports are reproducible
-            "--dbname=\(connection.database)",
+            "--dbname=\(connection.databaseArgument)",
         ]
 
         if singleTransaction { args.append("--single-transaction") }

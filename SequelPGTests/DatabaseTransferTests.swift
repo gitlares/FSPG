@@ -13,6 +13,27 @@ final class DatabaseTransferTests: XCTestCase {
         sslMode: .require
     )
 
+    func testCSVReaderHandlesUTF8BOMQuotingAndEmptyValues() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let csv = "\u{FEFF}id;name;note\r\n1;\"Díaz; Ana\";\"line 1\r\nline \"\"2\"\"\"\r\n2;\"\";"
+        try csv.write(to: file, atomically: true, encoding: .utf8)
+        let reader = try CSVRecordReader(url: file, delimiter: .semicolon)
+        XCTAssertEqual(try reader.nextRecord(), ["id", "name", "note"])
+        XCTAssertEqual(try reader.nextRecord(), ["1", "Díaz; Ana", "line 1\r\nline \"2\""])
+        XCTAssertEqual(try reader.nextRecord(), ["2", "", nil])
+        XCTAssertNil(try reader.nextRecord())
+    }
+
+    func testCSVReaderRejectsUnclosedQuotes() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "id,name\n1,\"unfinished".write(to: file, atomically: true, encoding: .utf8)
+        let reader = try CSVRecordReader(url: file, delimiter: .comma)
+        XCTAssertEqual(try reader.nextRecord(), ["id", "name"])
+        XCTAssertThrowsError(try reader.nextRecord())
+    }
+
     // MARK: - pg_dump arguments
 
     func testExportDefaultArguments() {

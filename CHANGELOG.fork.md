@@ -2,6 +2,20 @@
 
 Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/SequelPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## Unreleased
+
+### Data transfer
+
+- Clone a PostgreSQL database into a new database on the same or a different server. Choose the saved source and destination connections and follow the export, creation, and restore stages in a live log. Existing database names are rejected. The restore runs in a transaction.
+- Import UTF-8 CSV into an existing table. Map fields automatically by matching headers, or adjust the mapping and skip fields before submitting.
+- Insert new rows or update rows by the selected match columns. Update reports unmatched rows and rejects ambiguous matches.
+- Keep CSV changes in one transaction by default. With the option disabled, rows already saved are kept if an error stops processing, and the result reports how many were saved.
+
+### Local validation
+
+- Passed 755 unit tests on macOS and five focused PostgreSQL integration tests for CSV and cloning.
+- Verified from the macOS app that CSV updates skip unmatched rows and that a clone made through two independent PostgreSQL instances contains the expected data.
+
 ## Initial development snapshot · 2026-12-06
 
 ### Performance

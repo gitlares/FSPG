@@ -129,6 +129,234 @@ final class TransferIntegrationTests: IntegrationTestCase {
         XCTAssertTrue(tables.isEmpty, "--single-transaction must roll back the CREATE TABLE")
     }
 
+    func testCSVInsertAndUpdateExistingRows() async throws {
+        let client = try await connect(.pg16)
+        let schema = try await makeScratchSchema(on: client)
+        let table = DBObject(schema: schema, name: "CSV Items", type: .table)
+        let target = "\(quoteIdent(schema)).\(quoteIdent(table.name))"
+        try await client.exec("CREATE TABLE \(target) (id int PRIMARY KEY, name text, category text DEFAULT 'general')")
+
+        let file = workDir.appendingPathComponent("items.csv")
+        try "name;ignore;id\r\n\"Ana; Díaz\";x;1\r\n\"\";x;2\r\n;x;3\r\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        let inserted = try await client.importCSV(CSVImportRequest(
+            file: file, delimiter: .semicolon, expectedHeader: ["name", "ignore", "id"],
+            database: TestCluster.database, table: table, mode: .insert,
+            mapping: ["name", nil, "id"], matchColumns: []
+        ))
+        XCTAssertEqual(inserted, CSVImportResult(inputRows: 3, affectedRows: 3, unmatchedRows: 0))
+        let initial = try await client.exec("SELECT name, category FROM \(target) ORDER BY id")
+        XCTAssertEqual(initial.column("name"), ["Ana; Díaz", "", nil])
+        XCTAssertEqual(initial.column("category"), ["general", "general", "general"])
+
+        try "id,name\n1,\"Updated\nname\"\n9,unmatched\n"
+            .write(to: file, atomically: true, encoding: .utf8)
+        let updated = try await client.importCSV(CSVImportRequest(
+            file: file, delimiter: .comma, expectedHeader: ["id", "name"],
+            database: TestCluster.database, table: table, mode: .update,
+            mapping: ["id", "name"], matchColumns: ["id"]
+        ))
+        XCTAssertEqual(updated, CSVImportResult(inputRows: 2, affectedRows: 1, unmatchedRows: 1))
+        let rows = try await client.exec("SELECT id, name FROM \(target) ORDER BY id")
+        XCTAssertEqual(rows.column("id"), ["1", "2", "3"])
+        XCTAssertEqual(rows.column("name"), ["Updated\nname", "", nil])
+    }
+
+    func testCSVRejectsDuplicateMatchesAndRollsBackConstraintFailures() async throws {
+        let client = try await connect(.pg16)
+        let schema = try await makeScratchSchema(on: client)
+        let table = DBObject(schema: schema, name: "items", type: .table)
+        let target = "\(quoteIdent(schema)).items"
+        try await client.exec("CREATE TABLE \(target) (id int PRIMARY KEY, label text NOT NULL)")
+        try await client.exec("INSERT INTO \(target) VALUES (1, 'original')")
+        let file = workDir.appendingPathComponent("items.csv")
+
+        try "id,label\n1,first\n1,second\n".write(to: file, atomically: true, encoding: .utf8)
+        let duplicate = await assertThrowsAsync {
+            try await client.importCSV(CSVImportRequest(
+                file: file, delimiter: .comma, expectedHeader: ["id", "label"],
+                database: TestCluster.database, table: table, mode: .update,
+                mapping: ["id", "label"], matchColumns: ["id"]
+            ))
+        }
+        XCTAssertTrue(message(of: duplicate).contains("same matching key"), message(of: duplicate))
+
+        try "id,label\n2,valid\n3,\n".write(to: file, atomically: true, encoding: .utf8)
+        await assertThrowsAsync {
+            try await client.importCSV(CSVImportRequest(
+                file: file, delimiter: .comma, expectedHeader: ["id", "label"],
+                database: TestCluster.database, table: table, mode: .insert,
+                mapping: ["id", "label"], matchColumns: []
+            ))
+        }
+        let rows = try await client.exec("SELECT id, label FROM \(target) ORDER BY id")
+        XCTAssertEqual(rows.column("id"), ["1"])
+        XCTAssertEqual(rows.column("label"), ["original"])
+    }
+
+    func testCSVWithoutTransactionKeepsRowsBeforeInsertFailure() async throws {
+        let client = try await connect(.pg16)
+        let schema = try await makeScratchSchema(on: client)
+        let table = DBObject(schema: schema, name: "items", type: .table)
+        let target = "\(quoteIdent(schema)).items"
+        try await client.exec("CREATE TABLE \(target) (id int PRIMARY KEY DEFERRABLE INITIALLY DEFERRED, label varchar(10) NOT NULL)")
+        let file = workDir.appendingPathComponent("items.csv")
+        try "id,label\n1,valid\n2,text too long\n3,unreached\n".write(to: file, atomically: true, encoding: .utf8)
+
+        let failure = await assertThrowsAsync {
+            try await client.importCSV(CSVImportRequest(
+                file: file, delimiter: .comma, expectedHeader: ["id", "label"],
+                database: TestCluster.database, table: table, mode: .insert,
+                mapping: ["id", "label"], matchColumns: [], useTransaction: false
+            ))
+        }
+        let partial = try XCTUnwrap(failure as? CSVPartialImportError)
+        XCTAssertEqual(partial.recordNumber, 3)
+        XCTAssertEqual(partial.progress, CSVImportResult(inputRows: 1, affectedRows: 1, unmatchedRows: 0))
+        let rows = try await client.exec("SELECT id, label FROM \(target) ORDER BY id")
+        XCTAssertEqual(rows.column("id"), ["1"])
+        XCTAssertEqual(rows.column("label"), ["valid"])
+
+        try "id,label\n2,saved\n1,duplicate\n3,unreached\n".write(to: file, atomically: true, encoding: .utf8)
+        let commitFailure = await assertThrowsAsync {
+            try await client.importCSV(CSVImportRequest(
+                file: file, delimiter: .comma, expectedHeader: ["id", "label"],
+                database: TestCluster.database, table: table, mode: .insert,
+                mapping: ["id", "label"], matchColumns: [], useTransaction: false
+            ))
+        }
+        let failedCommit = try XCTUnwrap(commitFailure as? CSVPartialImportError)
+        XCTAssertEqual(failedCommit.recordNumber, 3)
+        XCTAssertEqual(failedCommit.progress.affectedRows, 1)
+        let saved = try await client.exec("SELECT id, label FROM \(target) ORDER BY id")
+        XCTAssertEqual(saved.column("id"), ["1", "2"])
+        XCTAssertEqual(saved.column("label"), ["valid", "saved"])
+    }
+
+    func testCSVUpdateTransactionCanKeepOrRollBackRowsBeforeFailure() async throws {
+        let client = try await connect(.pg16)
+        let schema = try await makeScratchSchema(on: client)
+        let table = DBObject(schema: schema, name: "items", type: .table)
+        let target = "\(quoteIdent(schema)).items"
+        try await client.exec("CREATE TABLE \(target) (id int PRIMARY KEY, label text NOT NULL)")
+        try await client.exec("INSERT INTO \(target) VALUES (1, 'one'), (2, 'two'), (3, 'three')")
+        let file = workDir.appendingPathComponent("items.csv")
+        try "id,label\n9,no match\n1,changed\n2,\n3,unreached\n".write(to: file, atomically: true, encoding: .utf8)
+        var request = CSVImportRequest(
+            file: file, delimiter: .comma, expectedHeader: ["id", "label"],
+            database: TestCluster.database, table: table, mode: .update,
+            mapping: ["id", "label"], matchColumns: ["id"]
+        )
+
+        let atomicRequest = request
+        await assertThrowsAsync { try await client.importCSV(atomicRequest) }
+        let original = try await client.exec("SELECT label FROM \(target) ORDER BY id")
+        XCTAssertEqual(original.column("label"), ["one", "two", "three"])
+
+        request.useTransaction = false
+        let rowByRowRequest = request
+        let failure = await assertThrowsAsync { try await client.importCSV(rowByRowRequest) }
+        let partial = try XCTUnwrap(failure as? CSVPartialImportError)
+        XCTAssertEqual(partial.recordNumber, 4)
+        XCTAssertEqual(partial.progress, CSVImportResult(inputRows: 2, affectedRows: 1, unmatchedRows: 1))
+        let changed = try await client.exec("SELECT label FROM \(target) ORDER BY id")
+        XCTAssertEqual(changed.column("label"), ["changed", "two", "three"])
+
+        try "id,label\n1,once\n01,twice\n".write(to: file, atomically: true, encoding: .utf8)
+        let duplicate = await assertThrowsAsync { try await client.importCSV(rowByRowRequest) }
+        XCTAssertTrue(message(of: duplicate).contains("same matching key"), message(of: duplicate))
+        let updatedOnce = try await client.exec("SELECT label FROM \(target) WHERE id = 1")
+        XCTAssertEqual(updatedOnce.column("label"), ["once"])
+    }
+
+    @MainActor
+    func testCloneAcrossServersWithProgressAndExistingDestinationProtection() async throws {
+        _ = try tool(.pgDump)
+        _ = try tool(.psql)
+        let sourceAdmin = try await connect(.pg16)
+        let destinationAdmin = try await connect(.pg18)
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        let sourceName = "it_clone_\(suffix)"
+        let destinationName = "it clone=\(suffix)"
+        try await sourceAdmin.exec("CREATE DATABASE \(quoteIdent(sourceName)) TEMPLATE template0")
+        addTeardownBlock {
+            try await sourceAdmin.exec("DROP DATABASE IF EXISTS \(quoteIdent(sourceName)) WITH (FORCE)")
+            try await destinationAdmin.exec("DROP DATABASE IF EXISTS \(quoteIdent(destinationName)) WITH (FORCE)")
+        }
+
+        let source = try await connect(.pg16, database: sourceName)
+        try await source.exec("""
+            CREATE SCHEMA sample;
+            CREATE TYPE sample.state AS ENUM ('new', 'ready');
+            CREATE TABLE sample.parent (id int GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY);
+            CREATE TABLE sample.child (
+                id int PRIMARY KEY, parent_id int REFERENCES sample.parent(id),
+                state sample.state NOT NULL, payload bytea
+            );
+            INSERT INTO sample.parent DEFAULT VALUES;
+            INSERT INTO sample.child VALUES (10, 1, 'ready', decode('00ff', 'hex'));
+            CREATE VIEW sample.ready AS SELECT id FROM sample.child WHERE state = 'ready';
+            """)
+        let largeObject = try await source.scalar("SELECT lo_from_bytea(0, decode('0102ff', 'hex'))")
+        let objectID = try XCTUnwrap(largeObject.flatMap(Int.init))
+
+        // These databases live on different server instances, even under Docker's shared host.
+        let request = DatabaseCloneRequest(
+            source: CloneConnection(profile: TestCluster.profile(.pg16, database: sourceName),
+                                    password: TestCluster.password(.scram), sshPassword: nil),
+            destination: CloneConnection(profile: TestCluster.profile(.pg18),
+                                         password: TestCluster.password(.scram), sshPassword: nil),
+            newDatabase: destinationName,
+            preserveAccess: false
+        )
+        var phases: [String] = []
+        var loggedLines = 0
+        try await DatabaseTransferService().clone(request) { event in
+            if case .line = event { loggedLines += 1 } else { phases.append(event.title) }
+        }
+        XCTAssertEqual(phases, [
+            DatabaseCloneProgress.connecting.title, DatabaseCloneProgress.exporting.title,
+            DatabaseCloneProgress.creating.title, DatabaseCloneProgress.restoring.title,
+        ])
+        XCTAssertGreaterThan(loggedLines, 0)
+
+        let clone = try await connect(.pg18, database: destinationName)
+        let copied = try await clone.exec("SELECT id, parent_id, state, encode(payload, 'hex') AS payload FROM sample.child")
+        XCTAssertEqual(copied.column("id"), ["10"])
+        XCTAssertEqual(copied.column("parent_id"), ["1"])
+        XCTAssertEqual(copied.column("state"), ["ready"])
+        XCTAssertEqual(copied.column("payload"), ["00ff"])
+        let viewID = try await clone.scalar("SELECT id FROM sample.ready")
+        XCTAssertEqual(viewID, "10")
+        let nextID = try await clone.scalar("INSERT INTO sample.parent DEFAULT VALUES RETURNING id")
+        XCTAssertEqual(nextID, "2")
+        let copiedObject = try await clone.scalar("SELECT encode(lo_get(\(objectID)), 'hex')")
+        XCTAssertEqual(copiedObject, "0102ff")
+
+        let collision = await assertThrowsAsync {
+            try await DatabaseTransferService().clone(request) { _ in }
+        }
+        XCTAssertTrue(message(of: collision).contains("already exists"), message(of: collision))
+        let afterCollision = try await clone.scalar("SELECT count(*) FROM sample.parent")
+        XCTAssertEqual(afterCollision, "2")
+
+        let cancelledRequest = DatabaseCloneRequest(
+            source: request.source, destination: request.destination,
+            newDatabase: "it_cancelled_\(suffix)", preserveAccess: false
+        )
+        let transfer = DatabaseTransferService()
+        let cancelled = await assertThrowsAsync {
+            try await transfer.clone(cancelledRequest) { event in
+                if case .creating = event { await transfer.cancel() }
+            }
+        }
+        XCTAssertTrue(cancelled is CancellationError)
+        let exists = try await destinationAdmin.scalar("""
+            SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname::text = \(quoteLiteral(.text(cancelledRequest.newDatabase))))::text
+            """)
+        XCTAssertEqual(exists, "false")
+    }
+
     func testWrongPasswordFailsExport() async throws {
         let pgDump = try tool(.pgDump)
         try TestCluster.require([.pg18])

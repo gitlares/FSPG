@@ -76,6 +76,7 @@ struct AppCommands: Commands {
     let connectionListVM: ConnectionListViewModel
 
     @FocusedValue(\.appViewModel) private var appVM
+    @FocusedValue(\.canImportCSV) private var canImportCSV
     @Environment(\.openWindow) private var openWindow
 
     private var isConnected: Bool { appVM?.isConnected ?? false }
@@ -110,6 +111,10 @@ struct AppCommands: Commands {
             Button("Export Database…") { appVM?.showExportSheet = true }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(!isConnected)
+            Button("Clone Database…") { appVM?.showCloneDatabaseSheet = true }
+                .disabled(!isConnected)
+            Button("Import CSV…") { appVM?.openCSVImport() }
+                .disabled(canImportCSV != true)
             Button("Import SQL File…") { appVM?.showImportSheet = true }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(!isConnected)
@@ -257,7 +262,16 @@ struct AppViewModelFocusedKey: FocusedValueKey {
     typealias Value = AppViewModel
 }
 
+private struct CSVImportAvailabilityKey: FocusedValueKey {
+    typealias Value = Bool
+}
+
 extension FocusedValues {
+    var canImportCSV: Bool? {
+        get { self[CSVImportAvailabilityKey.self] }
+        set { self[CSVImportAvailabilityKey.self] = newValue }
+    }
+
     /// The session behind the key window. Set by `ConnectionWindowView` so
     /// menu commands act on the window the user is looking at.
     var appViewModel: AppViewModel? {

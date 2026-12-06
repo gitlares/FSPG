@@ -191,7 +191,9 @@ struct CascadeDeleteBuilder {
     var showRolesSheet = false
     var showFunctionLibrary = false
     var showExportSheet = false
+    var showCloneDatabaseSheet = false
     var showImportSheet = false
+    var csvImportTarget: CSVImportTarget?
     var showEditConnectionSheet = false
 
     // Create-object sheets reachable from the Database menu and the sidebar.
@@ -305,6 +307,45 @@ struct CascadeDeleteBuilder {
             return
         }
         erdLayoutStore.save(erdVM.currentLayout(), profileID: profileID, schema: schema)
+    }
+
+    var canImportCSV: Bool {
+        isConnected && !isSwitchingDatabase && navigatorVM.selectedObject?.type == .table && !tableVM.columns.isEmpty
+    }
+
+    func openCSVImport() {
+        guard canImportCSV, let table = navigatorVM.selectedObject else { return }
+        csvImportTarget = CSVImportTarget(database: navigatorVM.connectedDatabase, table: table, columns: tableVM.columns)
+    }
+
+    func importCSV(_ request: CSVImportRequest) async throws -> CSVImportResult {
+        guard isConnected, !isSwitchingDatabase, navigatorVM.connectedDatabase == request.database else {
+            throw AppError.importFailed("The connection changed. Open CSV Import again from the target table.")
+        }
+
+        let result: CSVImportResult
+        do {
+            result = try await dbClient.importCSV(request)
+        } catch let error as CSVPartialImportError where error.progress.affectedRows > 0 {
+            refreshAfterCSVImport(request)
+            throw error
+        }
+        refreshAfterCSVImport(request)
+        return result
+    }
+
+    private func refreshAfterCSVImport(_ request: CSVImportRequest) {
+        if navigatorVM.connectedDatabase == request.database, navigatorVM.selectedObject == request.table {
+            if request.mode == .insert, let activeTabId {
+                cancelRowCountLoad()
+                tableVM.approximateRowCount = nil
+                loadRowCountIfNeeded(for: activeTabId, object: request.table)
+            }
+            if selectedTab == .content {
+                clearSelectedRow()
+                reloadContentPage()
+            }
+        }
     }
 
     /// Resolves the live connection into the parameters a PostgreSQL client tool
@@ -1934,11 +1975,15 @@ struct CascadeDeleteBuilder {
         let sql = "CREATE DATABASE \(quoteIdent(name))"
         do {
             _ = try await dbClient.runQuery(sql, maxRows: 0, timeout: Self.defaultQueryTimeout)
-            let databases = try await dbClient.listDatabases()
-            navigatorVM.setDatabases(databases, current: navigatorVM.connectedDatabase)
+            try await refreshDatabaseList()
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func refreshDatabaseList() async throws {
+        let databases = try await dbClient.listDatabases()
+        navigatorVM.setDatabases(databases, current: navigatorVM.connectedDatabase)
     }
 
     func createSchema(name: String) async {

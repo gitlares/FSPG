@@ -1,5 +1,6 @@
 import Foundation
 import Logging
+import NIOCore
 import NIOSSL
 import OSLog
 import PostgresNIO
@@ -43,6 +44,7 @@ protocol PostgresClientProtocol: Sendable {
     /// always rolled back. Rejects scripts, transaction control, COPY and
     /// session commands (see `ReadOnlySQLGuard`). Used by the MCP server.
     func runReadOnlyQuery(_ sql: String, maxRows: Int, timeout: TimeInterval) async throws -> QueryResult
+    func importCSV(_ request: CSVImportRequest) async throws -> CSVImportResult
     func explainQuery(_ sql: String, analyze: Bool, buffers: Bool, timeout: TimeInterval) async throws -> QueryPlan
     func listSchemas() async throws -> [String]
     func listTables(schema: String) async throws -> [DBObject]
@@ -607,6 +609,293 @@ actor DatabaseClient: PostgresClientProtocol {
             } catch {
                 _ = try? await connection.query("ROLLBACK", logger: connection.logger)
                 throw error
+            }
+        }
+    }
+
+    // MARK: - CSV import
+
+    func importCSV(_ request: CSVImportRequest) async throws -> CSVImportResult {
+        try request.validate()
+        guard let client else { throw AppError.notConnected }
+
+        do {
+            return try await client.withConnection { connection in
+                let logger = connection.logger
+                let database = try await Self.firstString(connection.query("SELECT current_database()", logger: logger))
+                guard database == request.database else {
+                    throw AppError.importFailed("The connection switched databases. Open CSV Import again from the target table.")
+                }
+
+                if !request.useTransaction {
+                    return try await Self.applyCSVRowByRow(request, on: connection)
+                }
+
+                return try await Self.withCSVTransaction(
+                    on: connection, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ"
+                ) {
+                    try await Self.applyCSV(request, on: connection)
+                }
+            }
+        } catch var error as CSVPartialImportError {
+            error.reason = mapQueryError(error.reason, from: client)
+            throw error
+        } catch {
+            throw mapQueryError(error, from: client)
+        }
+    }
+
+    private static func withCSVTransaction<Result>(
+        on connection: PostgresConnection, begin: PostgresQuery, operation: () async throws -> Result
+    ) async throws -> Result {
+        let logger = connection.logger
+        do {
+            try await connection.query(begin, logger: logger)
+            let result = try await operation()
+            try Task.checkCancellation()
+            // Once COMMIT starts, wait for its outcome even if the UI requests cancellation.
+            try await Task.detached {
+                let rows = try await connection.query("COMMIT", logger: logger)
+                for try await _ in rows {}
+            }.value
+            return result
+        } catch {
+            if !connection.isClosed, !(await runCleanup("ROLLBACK", on: connection)) {
+                try? await connection.close()
+            }
+            throw error
+        }
+    }
+
+    private static func openCSV(_ request: CSVImportRequest) throws -> CSVRecordReader {
+        let reader = try CSVRecordReader(url: request.file, delimiter: request.delimiter)
+        if let expected = request.expectedHeader, try reader.nextRecord() != expected {
+            throw AppError.importFailed("The CSV header changed. Select the file again to review its columns.")
+        }
+        return reader
+    }
+
+    private static func applyCSV(_ request: CSVImportRequest, on connection: PostgresConnection) async throws -> CSVImportResult {
+        let reader = try openCSV(request)
+        let logger = connection.logger
+        let target = quoteIdent(request.table.schema) + "." + quoteIdent(request.table.name)
+        let stageName = "sequelpg_csv_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let stage = "pg_temp." + quoteIdent(stageName)
+        let columns = request.destinationColumns
+        let projection = columns.map(quoteIdent).joined(separator: ", ")
+        let includedFields = request.mapping.indices.filter { request.mapping[$0] != nil }
+        try await connection.query(
+            PostgresQuery(unsafeSQL: "CREATE TEMP TABLE \(quoteIdent(stageName)) ON COMMIT DROP AS SELECT \(projection) FROM \(target) WITH NO DATA"),
+            logger: logger
+        )
+
+        // PostgresNIO quotes the COPY table parameter as a single identifier.
+        // Give COPY a fixed lookup path, then restore the connection's path
+        // before the destination's triggers or defaults run.
+        let originalPath = try await firstString(connection.query("SHOW search_path", logger: logger)) ?? ""
+        try await connection.query("SET LOCAL search_path = pg_temp, pg_catalog", logger: logger)
+        var inputRows = 0
+        try await connection.copyFrom(table: stageName, logger: logger) { writer in
+            var buffer = ByteBuffer()
+            while let fields = try reader.nextRecord() {
+                try validateCSVFields(fields, for: request, record: reader.recordNumber)
+                for (position, field) in includedFields.enumerated() {
+                    if position > 0 { buffer.writeInteger(UInt8(9)) }
+                    if let value = fields[field] {
+                        Self.writeCopyField(value, into: &buffer)
+                    } else {
+                        buffer.writeString("\\N")
+                    }
+                }
+                buffer.writeInteger(UInt8(10))
+                inputRows += 1
+                if buffer.readableBytes >= 64 * 1024 {
+                    try await writer.write(buffer)
+                    buffer.clear()
+                }
+            }
+            if buffer.readableBytes > 0 { try await writer.write(buffer) }
+        }
+        let restored = try await connection.query("SELECT pg_catalog.set_config('search_path', \(originalPath), true)", logger: logger)
+        for try await _ in restored {}
+
+        let sql: String
+        var unmatchedRows = 0
+        if request.mode == .update {
+            let keys = request.matchColumns.map(quoteIdent)
+            let match = keys.map { "t.\($0) = s.\($0)" }.joined(separator: " AND ")
+            let nullKey = keys.map { "\($0) IS NULL" }.joined(separator: " OR ")
+            let sourceKeys = keys.map { "s.\($0)" }.joined(separator: ", ")
+            let validation = try await connection.query(PostgresQuery(unsafeSQL: """
+                SELECT EXISTS (SELECT 1 FROM \(stage) WHERE \(nullKey)),
+                       EXISTS (SELECT 1 FROM \(stage) GROUP BY \(keys.joined(separator: ", ")) HAVING count(*) > 1),
+                       EXISTS (SELECT 1 FROM \(stage) s JOIN \(target) t ON \(match) GROUP BY \(sourceKeys) HAVING count(*) > 1),
+                       (SELECT count(*) FROM \(stage) s WHERE NOT EXISTS (SELECT 1 FROM \(target) t WHERE \(match)))
+                """), logger: logger)
+            for try await row in validation {
+                let (hasNullKey, repeatedSourceKey, multipleTargets, unmatched) = try row.decode((Bool, Bool, Bool, Int).self)
+                unmatchedRows = unmatched
+                if hasNullKey { throw AppError.importFailed("The matching columns must have values in every CSV row.") }
+                if repeatedSourceKey { throw AppError.importFailed("More than one CSV row uses the same matching key.") }
+                if multipleTargets { throw AppError.importFailed("A CSV row matches more than one destination row. Choose columns that identify a single row.") }
+            }
+            let assignments = columns.filter { !request.matchColumns.contains($0) }
+                .map { "\(quoteIdent($0)) = s.\(quoteIdent($0))" }.joined(separator: ", ")
+            sql = "UPDATE \(target) t SET \(assignments) FROM \(stage) s WHERE \(match)"
+        } else {
+            sql = "INSERT INTO \(target) (\(projection)) SELECT \(projection) FROM \(stage)"
+        }
+        let affected = try await connection.query(
+            PostgresQuery(unsafeSQL: "WITH applied AS (\(sql) RETURNING 1) SELECT count(*) FROM applied"),
+            logger: logger
+        )
+        var affectedRows = 0
+        for try await row in affected { affectedRows = try row.decode(Int.self) }
+        return CSVImportResult(inputRows: inputRows, affectedRows: affectedRows, unmatchedRows: unmatchedRows)
+    }
+
+    private static func validateCSVFields(_ fields: [String?], for request: CSVImportRequest, record: Int) throws {
+        guard fields.count == request.mapping.count else {
+            throw AppError.importFailed("CSV record \(record) has \(fields.count) fields. Expected \(request.mapping.count).")
+        }
+    }
+
+    private static func applyCSVRowByRow(
+        _ request: CSVImportRequest, on connection: PostgresConnection
+    ) async throws -> CSVImportResult {
+        let reader = try openCSV(request)
+        let logger = connection.logger
+        let target = quoteIdent(request.table.schema) + "." + quoteIdent(request.table.name)
+        let columns = request.destinationColumns
+        let projection = columns.map(quoteIdent).joined(separator: ", ")
+        let includedFields = request.mapping.indices.filter { request.mapping[$0] != nil }
+
+        // Resolve types on the same connection that will parse the text inputs.
+        // Leave type modifiers to the destination assignment: an explicit
+        // varchar(n) cast could truncate an overlong value instead of rejecting it.
+        let metadata = try await connection.query("""
+            SELECT attname::text, pg_catalog.format_type(atttypid, NULL)
+            FROM pg_catalog.pg_attribute
+            WHERE attrelid = \(target)::regclass AND attnum > 0 AND NOT attisdropped
+            """, logger: logger)
+        var types: [String: String] = [:]
+        for try await row in metadata {
+            let (column, type) = try row.decode((String, String).self)
+            types[column] = type
+        }
+        let values = try columns.enumerated().map { index, column in
+            guard let type = types[column] else {
+                throw AppError.importFailed("Column \(column) no longer exists. Open CSV Import again to review the mapping.")
+            }
+            return "$\(index + 1)::text::\(type)"
+        }.joined(separator: ", ")
+
+        let seenName = "sequelpg_csv_seen_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+        let seen = "pg_temp." + quoteIdent(seenName)
+        let sql: String
+        if request.mode == .update {
+            let keys = request.matchColumns.map(quoteIdent)
+            let keyProjection = keys.joined(separator: ", ")
+            do {
+                try await connection.query(PostgresQuery(unsafeSQL: """
+                    CREATE TEMP TABLE \(quoteIdent(seenName)) AS SELECT \(keyProjection) FROM \(target) WITH NO DATA
+                    """), logger: logger)
+                try await connection.query(PostgresQuery(unsafeSQL: """
+                    ALTER TABLE \(seen) ADD UNIQUE (\(keyProjection))
+                    """), logger: logger)
+            } catch {
+                await dropCSVSeenTable(seen, on: connection)
+                throw error
+            }
+            let match = keys.map { "t.\($0) = s.\($0)" }.joined(separator: " AND ")
+            let missingKey = keys.map { "s.\($0) IS NULL" }.joined(separator: " OR ")
+            let assignments = columns.filter { !request.matchColumns.contains($0) }
+                .map { "\(quoteIdent($0)) = s.\(quoteIdent($0))" }.joined(separator: ", ")
+            sql = """
+                WITH source (\(projection)) AS MATERIALIZED (VALUES (\(values))),
+                candidates AS MATERIALIZED (
+                    SELECT t.tableoid, t.ctid FROM \(target) t, source s WHERE \(match) LIMIT 2
+                ),
+                matches AS (SELECT count(*) FROM candidates),
+                accepted AS (
+                    INSERT INTO \(seen) (\(keyProjection))
+                    SELECT \(keyProjection) FROM source s WHERE NOT (\(missingKey))
+                    ON CONFLICT DO NOTHING RETURNING 1
+                ),
+                applied AS (
+                    UPDATE \(target) t SET \(assignments)
+                    FROM source s, candidates c
+                    WHERE t.tableoid = c.tableoid AND t.ctid = c.ctid AND \(match)
+                      AND (SELECT count FROM matches) = 1 AND EXISTS (SELECT 1 FROM accepted)
+                    RETURNING 1
+                )
+                SELECT \(missingKey), EXISTS (SELECT 1 FROM accepted),
+                       (SELECT count FROM matches), (SELECT count(*) FROM applied)
+                FROM source s
+                """
+        } else {
+            sql = """
+                WITH applied AS (INSERT INTO \(target) (\(projection)) VALUES (\(values)) RETURNING 1)
+                SELECT false, true, 1::bigint, count(*) FROM applied
+                """
+        }
+
+        var inputRows = 0
+        var affectedRows = 0
+        var unmatchedRows = 0
+        do {
+            while let fields = try reader.nextRecord() {
+                try Task.checkCancellation()
+                try validateCSVFields(fields, for: request, record: reader.recordNumber)
+                var binds = PostgresBindings()
+                for field in includedFields {
+                    if let value = fields[field] { binds.append(value) } else { binds.appendNull() }
+                }
+                let query = PostgresQuery(unsafeSQL: sql, binds: binds)
+                // Commit each record independently and count it only after COMMIT succeeds.
+                // Deferred constraints can fail at COMMIT after the query returns its rows.
+                let (missingKey, accepted, matches, affected) = try await Task.detached {
+                    try await withCSVTransaction(on: connection, begin: "BEGIN") {
+                        let rows = try await connection.query(query, logger: logger)
+                        var summary = (false, true, 0, 0)
+                        for try await row in rows { summary = try row.decode((Bool, Bool, Int, Int).self) }
+                        return summary
+                    }
+                }.value
+                if missingKey { throw AppError.importFailed("The matching columns must have values in every CSV row.") }
+                if !accepted { throw AppError.importFailed("More than one CSV row uses the same matching key.") }
+                if matches > 1 { throw AppError.importFailed("A CSV row matches more than one destination row. Choose columns that identify a single row.") }
+                inputRows += 1
+                affectedRows += affected
+                if matches == 0 { unmatchedRows += 1 }
+            }
+        } catch {
+            if request.mode == .update { await dropCSVSeenTable(seen, on: connection) }
+            throw CSVPartialImportError(
+                progress: CSVImportResult(inputRows: inputRows, affectedRows: affectedRows, unmatchedRows: unmatchedRows),
+                recordNumber: inputRows + (request.expectedHeader == nil ? 1 : 2),
+                reason: error
+            )
+        }
+        if request.mode == .update { await dropCSVSeenTable(seen, on: connection) }
+        return CSVImportResult(inputRows: inputRows, affectedRows: affectedRows, unmatchedRows: unmatchedRows)
+    }
+
+    private static func dropCSVSeenTable(_ table: String, on connection: PostgresConnection) async {
+        if !connection.isClosed, !(await runCleanup("DROP TABLE IF EXISTS \(table)", on: connection)) {
+            try? await connection.close()
+        }
+    }
+
+    private static func writeCopyField(_ value: String, into buffer: inout ByteBuffer) {
+        // COPY's text wire format. CSV quoting was decoded by the reader.
+        for byte in value.utf8 {
+            switch byte {
+            case 9: buffer.writeString("\\t")
+            case 10: buffer.writeString("\\n")
+            case 13: buffer.writeString("\\r")
+            case 92: buffer.writeString("\\\\")
+            default: buffer.writeInteger(byte)
             }
         }
     }

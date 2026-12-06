@@ -75,6 +75,23 @@ Or use **Cmd+U** in Xcode.
 - [x] Light and Dark appearance with system colors and the user's accent color
 - [x] MCP server for AI assistants (Claude Code, Claude Desktop, Cursor): schema browsing and read-only queries on the connections you share
 
+## Cloning a database
+
+Choose **File → Clone Database…**, select the source and destination connections, and enter a new database name. The connections may point to different PostgreSQL servers. The destination connection uses an existing database to run `CREATE DATABASE` and needs permission to create databases. The destination must run the same major PostgreSQL version or a newer one.
+
+SequelPG uses the configured PostgreSQL client tools `pg_dump` and `psql`. The window shows the current phase and live output for the schema and data being copied. The restore runs in a transaction. An error or cancellation after database creation may leave an empty database, which the result identifies. Existing databases cannot be used as the clone target.
+
+The clone copies the source encoding, locale, schema, data, sequences, and large objects. Install any required extensions and locales on the destination server first. Object owners and grants are optional and require the corresponding destination roles. The destination uses its default tablespace. Server roles, database-level grants and settings, and replication publications and subscriptions are outside the scope of the copy.
+
+## Importing CSV
+
+Select a table and choose **File → Import CSV…**. Choose a UTF-8 file, set the delimiter, and map the file's fields to destination columns. Fields marked **Skip** are ignored.
+
+- **Insert Rows** adds the CSV rows to the table. Omitted columns use their PostgreSQL defaults.
+- **Update Rows** changes rows identified by the columns marked **Match**. The app reports CSV rows with no match and stops if a match is ambiguous.
+
+**Use a single transaction** is on by default in both modes. An error rolls back all changes. Turn it off to save each row as it is processed. The operation stops at the first error and reports how many rows were saved.
+
 ## AI Assistants (MCP)
 
 SequelPG can serve the connections you choose to AI assistants that support the [Model Context Protocol](https://modelcontextprotocol.io).
@@ -146,7 +163,7 @@ SwiftFormat is used for consistent formatting. See [CONTRIBUTING.md](CONTRIBUTIN
 ## Known Limitations
 
 - No custom SSL certificate management (verify-ca and verify-full modes available).
-- No CSV import (CSV/JSON export of result rows is available from the results footer).
+- CSV import targets existing tables.
 - No user/role management.
 - No triggers/procedures editing UI (view-only via Definition tab).
 - No schema diff.

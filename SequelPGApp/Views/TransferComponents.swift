@@ -32,7 +32,7 @@ struct TransferLogView: View {
             .overlay(
                 RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.line, lineWidth: 1)
             )
-            .onChange(of: lines.count) { _, _ in
+            .onChange(of: lines.last?.id) { _, _ in
                 proxy.scrollTo(bottomAnchor, anchor: .bottom)
             }
         }

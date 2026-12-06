@@ -35,6 +35,7 @@ struct ConnectionWindowView: View {
         .environment(appVM.erdVM)
         .environment(connectionListVM)
         .focusedSceneValue(\.appViewModel, appVM)
+        .focusedSceneValue(\.canImportCSV, appVM.canImportCSV)
         .frame(minWidth: 760, minHeight: 600)
         .background(WindowAccessor { window in
             WindowTabbing.attachIfRequested(window)
@@ -127,6 +128,9 @@ struct ConnectionWindowView: View {
                     Button("Function Library…") { appVM.showFunctionLibrary = true }
                     Divider()
                     Button("Export Database…") { appVM.showExportSheet = true }
+                    Button("Clone Database…") { appVM.showCloneDatabaseSheet = true }
+                    Button("Import CSV…") { appVM.openCSVImport() }
+                        .disabled(!appVM.canImportCSV)
                     Button("Import SQL File…") { appVM.showImportSheet = true }
                     Divider()
                     Button("Disconnect") { Task { await appVM.disconnect() } }
@@ -192,6 +196,13 @@ struct ConnectionWindowView: View {
         }
         .sheet(isPresented: $appVM.showExportSheet) {
             ExportSheet().environment(appVM)
+        }
+        .sheet(isPresented: $appVM.showCloneDatabaseSheet) {
+            CloneDatabaseSheet().environment(appVM).environment(connectionListVM)
+        }
+        .sheet(item: $appVM.csvImportTarget) { target in
+            CSVImportSheet(target: target)
+                .environment(appVM)
         }
         .sheet(isPresented: $appVM.showImportSheet) {
             ImportSheet().environment(appVM)

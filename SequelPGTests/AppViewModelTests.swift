@@ -110,6 +110,10 @@ actor MockDatabaseClient: PostgresClientProtocol {
         connected = false
     }
 
+    func importCSV(_ request: CSVImportRequest) async throws -> CSVImportResult {
+        throw AppError.importFailed("CSV import is unavailable in the mock client.")
+    }
+
     func runQuery(_ sql: String, maxRows: Int, timeout: TimeInterval) async throws -> QueryResult {
         lastRunQuerySQL = sql
         lastRunQueryMaxRows = maxRows
