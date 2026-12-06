@@ -61,10 +61,74 @@ extension Scenarios {
                 }
             },
 
+            Scenario(name: "workspace-divider-drag", summary: "resize each sidebar independently",
+                     requiresForeground: true) { ui in
+                @MainActor func dividers() throws -> [AXNode] {
+                    let handles = ui.session.find(Query(role: "AXSplitter"))
+                    let vertical = handles.filter { $0.frame.height > 100 && $0.frame.width > 0 && $0.frame.width < 20 }
+                    let visible = vertical.sorted { $0.frame.midX < $1.frame.midX }
+                    try ui.expectEqual(visible.count, 2, "vertical workspace dividers")
+                    return visible
+                }
+
+                @MainActor func dragDivider(_ index: Int, towardRight: Bool) throws {
+                    let original = try dividers()
+                    guard let window = ui.session.focusedWindow ?? ui.session.windows.first else {
+                        throw Failure("No workspace window")
+                    }
+                    let splitter = original[index].frame
+                    let other = original[1 - index].frame.midX
+                    let end = towardRight ? window.frame.maxX - 24 : window.frame.minX + 24
+                    try ui.dragSplitDivider(from: CGPoint(x: splitter.midX, y: splitter.midY), to: end)
+                    let result = try dividers()
+                    try ui.expect(abs(result[index].frame.midX - splitter.midX) >= 4,
+                                  "Dragged divider stayed at \(result[index].frame.midX) from \(splitter.midX), toward \(end)")
+                    try ui.expect(abs(result[1 - index].frame.midX - other) <= 1,
+                                  "The other divider moved from \(other) to \(result[1 - index].frame.midX)")
+                    guard let sidebarWidth = Double(result[0].value), let inspectorWidth = Double(result[1].value) else {
+                        throw Failure("The dividers did not report their panel widths")
+                    }
+                    let leading = result[0].frame.minX - sidebarWidth
+                    let trailing = result[1].frame.maxX + inspectorWidth
+                    try ui.expect(abs(leading - window.frame.minX) <= 2 && abs(trailing - window.frame.maxX) <= 2,
+                                  "Pane edges \(leading)–\(trailing) left the window \(window.frame)")
+                    try ui.expect(id: A11yID.Navigator.filter)
+                    try ui.expect(.text("No Selection", partial: true))
+                }
+
+                try ui.step("connect with both panes open") {
+                    try ui.connect("PG18 scram")
+                    try ui.expect(id: A11yID.Navigator.filter)
+                    try ui.expect(.text("No Selection", partial: true))
+                }
+                try ui.step("drag the sidebar divider to both limits") {
+                    try dragDivider(0, towardRight: true)
+                    try dragDivider(0, towardRight: false)
+                }
+                try ui.step("drag the inspector divider to both limits") {
+                    try dragDivider(1, towardRight: false)
+                    try dragDivider(1, towardRight: true)
+                }
+            },
+
             Scenario(name: "start-page", summary: "saved connections list, switching, add and delete") { ui in
                 try ui.step("all saved connections listed") {
                     let list = try ui.expect(id: A11yID.StartPage.connectionList)
                     try ui.session.waitUntil("4 rows") { list.rows.count == 4 }
+                }
+                try ui.step("toggle the sidebar without moving the toolbar or rebuilding the form") {
+                    let sidebar = A11yID.StartPage.sidebar
+                    let position = try ui.expect(id: sidebar).frame.origin
+                    let name = try ui.expect(id: A11yID.Form.name).value
+                    try ui.fill(id: A11yID.Form.name, "Unsaved connection alias")
+                    try ui.press(id: sidebar)
+                    try ui.expectGone(.id(A11yID.StartPage.connectionList))
+                    try ui.expectText(id: A11yID.Form.name, "unsaved form text") { $0 == "Unsaved connection alias" }
+                    try ui.press(id: sidebar)
+                    try ui.expect(id: A11yID.StartPage.connectionList)
+                    try ui.expectEqual(try ui.expect(id: sidebar).frame.origin, position, "sidebar button position")
+                    try ui.expectText(id: A11yID.Form.name, "unsaved form text") { $0 == "Unsaved connection alias" }
+                    try ui.fill(id: A11yID.Form.name, name)
                 }
                 try ui.step("switching fills the form") {
                     try ui.selectProfile("PG16 md5")
@@ -231,5 +295,30 @@ extension Scenarios {
                 }
             },
         ]
+    }
+}
+
+
+private extension ScenarioContext {
+    func dragSplitDivider(from start: CGPoint, to destinationX: CGFloat) throws {
+        let window = session.focusedWindow ?? session.windows.first
+        window?.perform(kAXRaiseAction)
+        NSRunningApplication(processIdentifier: session.pid)?.activate()
+        try session.waitUntil("the foreground workspace") {
+            NSWorkspace.shared.frontmostApplication?.processIdentifier == session.pid
+        }
+        func post(_ type: CGEventType, at point: CGPoint) throws {
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == session.pid,
+                  let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+            else { throw Failure("Could not drag in the foreground workspace") }
+            event.post(tap: .cghidEventTap)
+            RunLoop.current.run(until: Date().addingTimeInterval(0.025))
+        }
+        try post(.leftMouseDown, at: start)
+        for step in 1...12 {
+            let x = start.x + (destinationX - start.x) * CGFloat(step) / 12
+            try post(.leftMouseDragged, at: CGPoint(x: x, y: start.y))
+        }
+        try post(.leftMouseUp, at: CGPoint(x: destinationX, y: start.y))
     }
 }

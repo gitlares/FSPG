@@ -7,6 +7,7 @@ import Foundation
 /// value is safe; deleting one breaks the matching scenario at compile time.
 enum A11yID {
     enum StartPage {
+        static let sidebar = "startPage.sidebar"
         static let connectionList = "startPage.connectionList"
         static let addConnection = "startPage.addConnection"
         static let deleteConnection = "startPage.deleteConnection"
@@ -45,6 +46,7 @@ enum A11yID {
     }
 
     enum Workspace {
+        static let panes = "workspace.panes"
         static func mode(_ name: String) -> String { "workspace.mode.\(name.lowercased())" }
         static let sidebar = "workspace.sidebar"
         static let inspector = "workspace.inspector"

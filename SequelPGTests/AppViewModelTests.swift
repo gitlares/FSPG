@@ -198,6 +198,10 @@ actor MockDatabaseClient: PostgresClientProtocol {
         return stubbedTypes
     }
 
+    func setStubbedColumns(_ columns: [ColumnInfo]) {
+        stubbedColumns = columns
+    }
+
     func getColumns(schema: String, table: String) async throws -> [ColumnInfo] {
         lastGetColumnsSchema = schema
         lastGetColumnsTable = table
@@ -640,6 +644,42 @@ final class AppViewModelTests: AppViewModelTestCase {
         await vm.selectObject(object)
 
         XCTAssertEqual(vm.navigatorVM.selectedObject, object)
+    }
+
+    func testOpenSameNamedNavigatorObjectSwitchesDatabaseAndReloadsMetadata() async {
+        await makeConnectedVM(profile: makeProfile(database: "first_db"))
+        let object = DBObject(schema: "public", name: "same_table", type: .table)
+        await vm.selectNavigatorObject(object, inDatabase: "first_db")
+        let originalTab = vm.activeTabId
+
+        await mockDB.setStubbedColumns([
+            ColumnInfo(name: "destination_column", ordinalPosition: 1, dataType: "text",
+                       isNullable: true, columnDefault: nil, characterMaximumLength: nil),
+        ])
+        await vm.selectNavigatorObject(object, inDatabase: "second_db")
+
+        let switchedTo = await mockDB.lastSwitchDatabase
+        XCTAssertEqual(switchedTo, "second_db")
+        XCTAssertEqual(vm.navigatorVM.connectedDatabase, "second_db")
+        XCTAssertNotEqual(vm.activeTabId, originalTab)
+        XCTAssertEqual(vm.tableVM.columns.map(\.name), ["destination_column"])
+    }
+
+    func testFailedNavigatorDatabaseSwitchKeepsOriginalSelection() async {
+        await makeConnectedVM(profile: makeProfile(database: "first_db"))
+        let original = DBObject(schema: "public", name: "old_table", type: .table)
+        await vm.selectNavigatorObject(original, inDatabase: "first_db")
+        let originalTab = vm.activeTabId
+        await mockDB.setShouldThrowOnSwitchDatabase(true)
+
+        let other = DBObject(schema: "public", name: "other_table", type: .table)
+        await vm.selectNavigatorObject(other, inDatabase: "second_db")
+
+        XCTAssertEqual(vm.navigatorVM.connectedDatabase, "first_db")
+        XCTAssertEqual(vm.navigatorVM.selectedObject, original)
+        XCTAssertEqual(vm.activeTabId, originalTab)
+        let lastMetadataRequest = await mockDB.lastGetColumnsTable
+        XCTAssertEqual(lastMetadataRequest, "old_table")
     }
 
     func testSelectObjectClearsTableVM() async {

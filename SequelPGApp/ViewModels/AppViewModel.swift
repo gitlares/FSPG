@@ -393,7 +393,7 @@ struct CascadeDeleteBuilder {
     // and rebuilt; concurrent callers that try to reuse `dbClient` during that
     // window will either hit `notConnected` or land on the wrong database.
     // This flag lets callers detect the state and defer their work.
-    @ObservationIgnored private var isSwitchingDatabase = false
+    @ObservationIgnored private(set) var isSwitchingDatabase = false
 
     enum MainTab: String, CaseIterable {
         case structure = "Structure"
@@ -516,52 +516,51 @@ struct CascadeDeleteBuilder {
         }
     }
 
-    /// Loads schemas for a database by temporarily switching to it, then switching back.
-    /// Used when expanding a non-connected database in the navigator tree.
-    func loadDatabaseSchemas(_ dbName: String) async {
-        guard let profile = connectedProfile else { return }
-        let currentDb = profile.database
+    /// Browse a different database with its own client. The live session must
+    /// stay on the selected database while catalog browsing is in progress.
+    private func withCatalogClient<Result>(
+        for database: String,
+        operation: (any PostgresClientProtocol) async throws -> Result
+    ) async throws -> Result {
+        guard var profile = connectedProfile else { throw AppError.notConnected }
+        if database == profile.database { return try await operation(dbClient) }
 
-        // If this is the connected database, just load directly
-        if dbName == currentDb {
-            do {
-                let schemas = try await dbClient.listSchemas()
-                navigatorVM.setSchemas(schemas, forDatabase: dbName)
-                await loadExpandedSchemaObjects(forDatabase: dbName)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-            return
-        }
-
-        guard !isSwitchingDatabase else {
-            Log.ui.info("UI: loadDatabaseSchemas ignored — switch in progress")
-            return
-        }
-        isSwitchingDatabase = true
-        defer { finishDatabaseSwitch() }
-        cancelRowCountLoad()
-
-        // Switch to the target database, fetch schemas, then always switch back
+        profile.database = database
+        let catalogClient = DatabaseClient()
         do {
-            try await dbClient.switchDatabase(to: dbName, profile: profile, password: connectedPassword, sshPassword: connectedSSHPassword)
-            let schemas = try await dbClient.listSchemas()
-            navigatorVM.setSchemas(schemas, forDatabase: dbName)
-            await loadExpandedSchemaObjects(forDatabase: dbName)
+            try await catalogClient.connect(profile: profile, password: connectedPassword, sshPassword: connectedSSHPassword)
+            let result = try await operation(catalogClient)
+            await catalogClient.disconnect()
+            return result
+        } catch {
+            await catalogClient.disconnect()
+            throw error
+        }
+    }
+
+    func loadDatabaseSchemas(_ dbName: String) async {
+        guard !isSwitchingDatabase, let profileID = connectedProfile?.id,
+              navigatorVM.loadingDatabases.insert(dbName).inserted else { return }
+        defer { navigatorVM.loadingDatabases.remove(dbName) }
+        do {
+            try await withCatalogClient(for: dbName) { client in
+                let schemas = try await client.listSchemas()
+                guard connectedProfile?.id == profileID else { return }
+                navigatorVM.setSchemas(schemas, forDatabase: dbName)
+                await loadExpandedSchemaObjects(forDatabase: dbName, using: client)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
-        // Always switch back to the original database — keep profile, navigator,
-        // and table state consistent with the actual connection.
-        do {
-            try await dbClient.switchDatabase(to: currentDb, profile: profile, password: connectedPassword, sshPassword: connectedSSHPassword)
-            var restoredProfile = profile
-            restoredProfile.database = currentDb
-            connectedProfile = restoredProfile
-            navigatorVM.connectedDatabase = currentDb
-        } catch {
-            errorMessage = "Failed to restore connection to \(currentDb): \(error.localizedDescription)"
+    }
+
+    func selectNavigatorObject(_ object: DBObject, inDatabase database: String) async {
+        guard isConnected, !isSwitchingDatabase else { return }
+        if connectedProfile?.database != database {
+            await switchDatabase(database)
         }
+        guard connectedProfile?.database == database else { return }
+        await selectObject(object)
     }
 
     private func finishDatabaseSwitch() {
@@ -836,34 +835,45 @@ struct CascadeDeleteBuilder {
 
     /// Loads all objects for a schema in the specified database.
     func loadSchemaObjects(db: String, schema: String) async {
-        guard !navigatorVM.isSchemaLoaded(db: db, schema: schema) else { return }
+        guard !isSwitchingDatabase, !navigatorVM.isSchemaLoaded(db: db, schema: schema) else { return }
         do {
-            let objects = try await dbClient.listAllSchemaObjects(schema: schema)
-            navigatorVM.setSchemaObjects(db: db, schema: schema, objects: objects)
+            try await withCatalogClient(for: db) { client in
+                try await loadSchemaObjects(db: db, schema: schema, using: client)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
     }
 
+    private func loadSchemaObjects(db: String, schema: String, using client: any PostgresClientProtocol) async throws {
+        guard !navigatorVM.isSchemaLoaded(db: db, schema: schema) else { return }
+        let profileID = connectedProfile?.id
+        let objects = try await client.listAllSchemaObjects(schema: schema)
+        guard connectedProfile?.id == profileID else { return }
+        navigatorVM.setSchemaObjects(db: db, schema: schema, objects: objects)
+    }
+
     /// Loads objects for all expanded schemas in a database.
-    private func loadExpandedSchemaObjects(forDatabase db: String) async {
-        let schemas = navigatorVM.schemas(for: db)
-        for schema in schemas {
-            let key = navigatorVM.schemaKey(db, schema)
-            if navigatorVM.expandedSchemas.contains(key) {
-                await loadSchemaObjects(db: db, schema: schema)
+    private func loadExpandedSchemaObjects(forDatabase db: String, using client: (any PostgresClientProtocol)? = nil) async {
+        for schema in navigatorVM.schemas(for: db) where navigatorVM.isSchemaExpanded(db, schema) {
+            do {
+                try await loadSchemaObjects(db: db, schema: schema, using: client ?? dbClient)
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
     }
 
     /// Invalidates the introspection cache and reloads the navigator tree.
     func refreshNavigator() async {
+        guard !isSwitchingDatabase, let profile = connectedProfile else { return }
+        let db = profile.database
         await dbClient.invalidateCache()
-        guard let db = connectedProfile?.database else { return }
         let previouslyExpanded = navigatorVM.expandedSchemas
-        navigatorVM.clearDatabase(db)
         do {
             let schemas = try await dbClient.listSchemas()
+            guard !isSwitchingDatabase, connectedProfile == profile else { return }
+            navigatorVM.clearDatabase(db)
             navigatorVM.setSchemas(schemas, forDatabase: db)
             // Reload objects for previously expanded schemas
             for key in previouslyExpanded {
@@ -873,6 +883,10 @@ struct CascadeDeleteBuilder {
                 guard schemas.contains(schema) else { continue }
                 navigatorVM.setSchemaExpanded(db, schema, true)
                 await loadSchemaObjects(db: db, schema: schema)
+            }
+            if !isSwitchingDatabase, connectedProfile == profile,
+               let tabID = activeTabId, let object = navigatorVM.selectedObject, object.type.hasQueryableContent {
+                await loadObjectMetadata(object, tabID: tabID, filters: nil)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -884,7 +898,11 @@ struct CascadeDeleteBuilder {
     /// fetch instead of racing it.
     @ObservationIgnored private var contentLoadTask: Task<Void, Never>?
 
-    @ObservationIgnored private var openingTabIDs: Set<UUID> = []
+    private var openingTabIDs: Set<UUID> = []
+
+    var isLoadingStructure: Bool {
+        activeTabId.map { openingTabIDs.contains($0) } ?? false
+    }
     @ObservationIgnored private var rowCountTask: Task<Void, Never>?
 
     /// Monotonic token identifying the latest content load. Loads compare

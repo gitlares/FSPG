@@ -130,9 +130,17 @@ extension ScenarioContext {
     }
 
     func expandNavigator(_ id: String) throws {
+        try setNavigatorExpanded(id, true)
+    }
+
+    func setNavigatorExpanded(_ id: String, _ expanded: Bool) throws {
         let row = try outlineRow(containing: try expect(id: id, timeout: 15))
-        if (row.attribute("AXDisclosing") as? Bool) != true {
-            AXUIElementSetAttributeValue(row.element, "AXDisclosing" as CFString, kCFBooleanTrue)
+        let buttons = row.descendants(maxDepth: 6).map(\.node).filter { $0.role == "AXButton" }
+        if let button = buttons.first(where: { $0.label == (expanded ? "Expand" : "Collapse") }) {
+            guard button.press() else { throw Failure("could not change disclosure for \(id)") }
+        } else if !buttons.contains(where: { $0.label == (expanded ? "Collapse" : "Expand") }),
+                  (row.attribute("AXDisclosing") as? Bool) != expanded {
+            guard row.setExpanded(expanded) else { throw Failure("could not change disclosure for \(id)") }
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.5))
     }

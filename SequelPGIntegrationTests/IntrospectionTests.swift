@@ -78,6 +78,31 @@ final class IntrospectionTests: IntegrationTestCase {
         }
     }
 
+    func testStructureFormatsPostgresTypesAndIncludesMaterializedViewColumns() async throws {
+        let client = try await connect(.pg16)
+        let schema = try await makeScratchSchema(on: client)
+        let name = quoteIdent(schema)
+        try await client.exec("""
+            CREATE TYPE \(name).status AS ENUM ('ready', 'done');
+            CREATE DOMAIN \(name).short_code AS varchar(7);
+            CREATE TABLE \(name).items (
+                id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY, title varchar(24),
+                amount numeric(10,2), states \(name).status[], code \(name).short_code
+            );
+            CREATE MATERIALIZED VIEW \(name).summary AS SELECT title, amount FROM \(name).items;
+            """)
+        let columns = try await client.getColumns(schema: schema, table: "items")
+        XCTAssertEqual(columns.map(\.formattedDataType), [
+            "integer", "character varying(24)", "numeric(10,2)", "\(schema).status[]", "\(schema).short_code",
+        ])
+        XCTAssertEqual(columns.map(\.dataType), ["integer", "character varying", "numeric", "ARRAY", "character varying"])
+        XCTAssertTrue(columns.first?.isIdentity == true)
+        XCTAssertTrue(columns.first?.isPrimaryKey == true)
+        let summary = try await client.getColumns(schema: schema, table: "summary")
+        XCTAssertEqual(summary.map(\.name), ["title", "amount"])
+        XCTAssertEqual(summary.map(\.formattedDataType), ["character varying(24)", "numeric(10,2)"])
+    }
+
     func testApproximateRowCount() async throws {
         for server in TestCluster.Server.allCases {
             let client = try await connect(server)

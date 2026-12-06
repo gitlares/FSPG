@@ -2263,7 +2263,7 @@ actor DatabaseClient: PostgresClientProtocol {
     }
 
     func getColumns(schema: String, table: String) async throws -> [ColumnInfo] {
-        let cacheKey = "\(schema).\(table)"
+        let cacheKey = "\(schema)\0\(table)"
         if let cached = cachedColumns.get(cacheKey) { return cached }
         guard let client else { throw AppError.notConnected }
 
@@ -2271,22 +2271,36 @@ actor DatabaseClient: PostgresClientProtocol {
         let pkSet = Set(pkNames)
 
         let query: PostgresQuery = """
-            SELECT column_name, ordinal_position, data_type, is_nullable, column_default,
-                   character_maximum_length, udt_name, numeric_precision, numeric_scale,
-                   is_identity, identity_generation
-            FROM information_schema.columns
-            WHERE table_schema = \(schema)
-              AND table_name = \(table)
-            ORDER BY ordinal_position
+            SELECT a.attname::text AS column_name, a.attnum::int AS ordinal_position,
+                   coalesce(cols.data_type::text, pg_catalog.format_type(a.atttypid, NULL)) AS data_type,
+                   pg_catalog.format_type(a.atttypid, a.atttypmod) AS formatted_type,
+                   coalesce(cols.is_nullable::text, CASE WHEN a.attnotnull OR typ.typnotnull THEN 'NO' ELSE 'YES' END) AS is_nullable,
+                   cols.column_default, cols.character_maximum_length,
+                   coalesce(cols.udt_name::text, typ.typname::text) AS udt_name,
+                   cols.numeric_precision, cols.numeric_scale, cols.is_identity, cols.identity_generation
+            FROM pg_catalog.pg_class rel
+            JOIN pg_catalog.pg_namespace ns ON ns.oid = rel.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = rel.oid
+            JOIN pg_catalog.pg_type typ ON typ.oid = a.atttypid
+            LEFT JOIN information_schema.columns cols
+                ON cols.table_schema = ns.nspname AND cols.table_name = rel.relname AND cols.column_name = a.attname
+            WHERE ns.nspname = \(schema) AND rel.relname = \(table)
+              AND rel.relkind IN ('r', 'p', 'v', 'm', 'f')
+              AND a.attnum > 0 AND NOT a.attisdropped
+              AND (cols.column_name IS NOT NULL OR (
+                  rel.relkind = 'm' AND pg_catalog.has_column_privilege(rel.oid, a.attnum, 'SELECT')
+              ))
+            ORDER BY a.attnum
             """
         var columns: [ColumnInfo] = []
         let rows = try await client.query(query)
         for try await row in rows {
             let randomRow = PostgresRandomAccessRow(row)
             let name = try randomRow["column_name"].decode(String.self)
-            columns.append(try Self.decodeColumn(randomRow, isPrimaryKey: pkSet.contains(name)))
+            let formattedType = try randomRow["formatted_type"].decode(String.self)
+            columns.append(try Self.decodeColumn(randomRow, isPrimaryKey: pkSet.contains(name), formattedType: formattedType))
         }
-        cachedColumns.set(cacheKey, columns)
+        if self.client === client { cachedColumns.set(cacheKey, columns) }
         Log.db.info("Loaded \(columns.count) columns for \(cacheKey, privacy: .public)")
         return columns
     }
@@ -2322,7 +2336,7 @@ actor DatabaseClient: PostgresClientProtocol {
         return columnsByTable
     }
 
-    private static func decodeColumn(_ randomRow: PostgresRandomAccessRow, isPrimaryKey: Bool) throws -> ColumnInfo {
+    private static func decodeColumn(_ randomRow: PostgresRandomAccessRow, isPrimaryKey: Bool, formattedType: String? = nil) throws -> ColumnInfo {
         let name = try randomRow["column_name"].decode(String.self)
         let ordinal = Int(try randomRow["ordinal_position"].decode(Int32.self))
         let dataType = try randomRow["data_type"].decode(String.self)
@@ -2347,12 +2361,13 @@ actor DatabaseClient: PostgresClientProtocol {
             numericPrecision: numericPrecision ?? nil,
             numericScale: numericScale ?? nil,
             isIdentity: (isIdentityStr ?? nil) == "YES",
-            identityGeneration: identityGeneration ?? nil
+            identityGeneration: identityGeneration ?? nil,
+            formattedDataType: formattedType
         )
     }
 
     func getPrimaryKeys(schema: String, table: String) async throws -> [String] {
-        let cacheKey = "\(schema).\(table)"
+        let cacheKey = "\(schema)\0\(table)"
         if let cached = cachedPrimaryKeys.get(cacheKey) { return cached }
         guard let client else { throw AppError.notConnected }
 
@@ -2373,7 +2388,7 @@ actor DatabaseClient: PostgresClientProtocol {
             let (name,) = try row.decode(String.self)
             keys.append(name)
         }
-        cachedPrimaryKeys.set(cacheKey, keys)
+        if self.client === client { cachedPrimaryKeys.set(cacheKey, keys) }
         Log.db.info("Loaded \(keys.count) primary keys for \(cacheKey, privacy: .public)")
         return keys
     }

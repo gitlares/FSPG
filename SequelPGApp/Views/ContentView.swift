@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import SwiftUI
 
 /// Root of one connection window. Shows the start page until a connection is
@@ -76,8 +77,15 @@ struct ConnectionWindowView: View {
 
     private var workspace: some View {
         @Bindable var appVM = appVM
-        return WorkspaceSplitView(showNavigator: appVM.showNavigator, showInspector: appVM.showInspector,
-                                  animatePanels: !reduceMotion)
+        return WorkspacePanelLayout(showSidebar: appVM.showNavigator, showInspector: appVM.showInspector,
+                                    animatePanels: !reduceMotion)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .top) {
+            if #available(macOS 26, *) {
+                Divider()
+                    .allowsHitTesting(false)
+            }
+        }
         .navigationTitle(appVM.connectedProfileName ?? "SequelPG")
         .navigationSubtitle(appVM.navigatorVM.connectedDatabase)
         .toolbar(removing: systemTitleItem)
@@ -337,64 +345,192 @@ private final class TitlebarGlassBacking: NSView {
     override func hitTest(_: NSPoint) -> NSView? { nil }
 }
 
-/// Keeps pane layout below the window toolbar, with persistent split items
-/// so collapsing a pane preserves its view and its width.
-private struct WorkspaceSplitView: NSViewControllerRepresentable {
-    var showNavigator: Bool
-    var showInspector: Bool
-    var animatePanels: Bool
+/// The center takes the remaining width. Each handle drives exactly one
+/// stored width, so resizing a sidebar cannot move the opposite handle.
+private struct WorkspacePanelLayout: View {
+    let showSidebar: Bool
+    let showInspector: Bool
+    let animatePanels: Bool
+
+    @State private var savedSidebarWidth: CGFloat = 240
+    @State private var savedInspectorWidth: CGFloat = 270
+
+    private let sidebarLimits: ClosedRange<CGFloat> = 200...360
+    private let inspectorLimits: ClosedRange<CGFloat> = 220...440
+    private let minimumContentWidth: CGFloat = 200
+    private let handleWidth: CGFloat = 5
+
+    var body: some View {
+        GeometryReader { geometry in
+            let handleSpace = (showSidebar ? handleWidth : 0) + (showInspector ? handleWidth : 0)
+            let available = geometry.size.width - minimumContentWidth - handleSpace
+            let inspectorMinimum = showInspector ? inspectorLimits.lowerBound : 0
+            let sidebarWidth = showSidebar
+                ? clamped(savedSidebarWidth, limits: sidebarLimits, available: available - inspectorMinimum)
+                : 0
+            let inspectorWidth = showInspector
+                ? clamped(savedInspectorWidth, limits: inspectorLimits, available: available - sidebarWidth)
+                : 0
+
+            HStack(spacing: 0) {
+                NavigatorView()
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .frame(width: showSidebar ? sidebarWidth : savedSidebarWidth)
+                    .frame(width: sidebarWidth, alignment: .trailing)
+                    .clipped()
+                    .allowsHitTesting(showSidebar)
+                    .accessibilityHidden(!showSidebar)
+                PanelDivider(label: "Sidebar size", width: sidebarWidth, direction: 1) { proposed in
+                    savedSidebarWidth = clamped(proposed, limits: sidebarLimits, available: available - inspectorWidth)
+                }
+                .frame(width: showSidebar ? handleWidth : 0)
+                .clipped()
+                .accessibilityHidden(!showSidebar)
+
+                MainAreaView()
+                    .frame(minWidth: minimumContentWidth, maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+
+                PanelDivider(label: "Inspector size", width: inspectorWidth, direction: -1) { proposed in
+                    savedInspectorWidth = clamped(proposed, limits: inspectorLimits, available: available - sidebarWidth)
+                }
+                .frame(width: showInspector ? handleWidth : 0)
+                .clipped()
+                .accessibilityHidden(!showInspector)
+                InspectorView()
+                    .background(Color(nsColor: .windowBackgroundColor))
+                    .frame(width: showInspector ? inspectorWidth : savedInspectorWidth)
+                    .frame(width: inspectorWidth, alignment: .leading)
+                    .clipped()
+                    .allowsHitTesting(showInspector)
+                    .accessibilityHidden(!showInspector)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(A11yID.Workspace.panes)
+            .animation(animatePanels ? .easeOut(duration: 0.15) : nil, value: showSidebar)
+            .animation(animatePanels ? .easeOut(duration: 0.15) : nil, value: showInspector)
+        }
+    }
+
+    private func clamped(_ width: CGFloat, limits: ClosedRange<CGFloat>, available: CGFloat) -> CGFloat {
+        min(max(width, limits.lowerBound), max(limits.lowerBound, min(limits.upperBound, available)))
+    }
+}
+
+private struct PanelDivider: NSViewRepresentable {
+    let label: String
+    let width: CGFloat
+    let direction: CGFloat
+    let resize: (CGFloat) -> Void
+
+    func makeNSView(context _: Context) -> Handle {
+        let view = Handle()
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.splitter)
+        view.setAccessibilityLabel(label)
+        return view
+    }
+
+    func updateNSView(_ view: Handle, context _: Context) {
+        view.panelWidth = width
+        view.direction = direction
+        view.resize = resize
+        view.setAccessibilityValue(Int(width))
+        view.setAccessibilityElement(width > 0)
+    }
+
+    final class Handle: NSView {
+        var panelWidth: CGFloat = 0
+        var direction: CGFloat = 1
+        var resize: ((CGFloat) -> Void)?
+        private var dragOrigin: CGFloat?
+        private var widthAtMouseDown: CGFloat = 0
+
+        override func draw(_ dirtyRect: NSRect) {
+            NSColor.separatorColor.setFill()
+            NSRect(x: floor(bounds.midX), y: 0, width: 1, height: bounds.height).fill()
+        }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            dragOrigin = event.locationInWindow.x
+            widthAtMouseDown = panelWidth
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let dragOrigin else { return }
+            resize?(widthAtMouseDown + direction * (event.locationInWindow.x - dragOrigin))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            dragOrigin = nil
+        }
+    }
+}
+
+/// The saved connections use a single AppKit split. Only the sidebar fades;
+/// the form is laid out once at the start of opening or end of closing.
+struct StartPageSplitView: NSViewControllerRepresentable {
+    let sidebar: AnyView
+    let content: AnyView
+    let showSidebar: Bool
+    let animatePanels: Bool
 
     func makeNSViewController(context: Context) -> SplitController {
-        SplitController(environment: context.environment, showNavigator: showNavigator, showInspector: showInspector)
+        SplitController(sidebar: hosted(sidebar, context), content: hosted(content, context), showSidebar: showSidebar)
     }
 
     func updateNSViewController(_ controller: SplitController, context: Context) {
-        controller.updateEnvironment(context.environment)
-        controller.setPanels(navigator: showNavigator, inspector: showInspector, animated: animatePanels)
+        controller.updateViews(sidebar: hosted(sidebar, context), content: hosted(content, context))
+        controller.setFadingSidebar(visible: showSidebar, animated: animatePanels)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsViewController _: SplitController,
+                      context _: Context) -> CGSize? {
+        guard let width = proposal.width, width.isFinite,
+              let height = proposal.height, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    private func hosted(_ view: AnyView, _ context: Context) -> AnyView {
+        AnyView(view.environment(\.self, context.environment))
     }
 
     final class SplitController: NSSplitViewController {
-        private let navigatorHost: NSHostingController<AnyView>
-        private let workspaceHost: NSHostingController<AnyView>
-        private let inspectorHost: NSHostingController<AnyView>
-        private let navigatorItem: NSSplitViewItem
-        private let inspectorItem: NSSplitViewItem
-        private var needsNavigatorWidth = true
-        private var needsInspectorWidth = true
+        private let sidebarHost: NSHostingController<AnyView>
+        private let contentHost: NSHostingController<AnyView>
+        private let sidebarItem: NSSplitViewItem
+        private var sidebarTarget: Bool
+        private var sidebarAnimationID: UUID?
+        private var needsSidebarWidth = true
 
-        init(environment: EnvironmentValues, showNavigator: Bool, showInspector: Bool) {
-            navigatorHost = NSHostingController(rootView: Self.navigatorView(environment))
-            workspaceHost = NSHostingController(rootView: AnyView(MainAreaView().environment(\.self, environment)))
-            inspectorHost = NSHostingController(rootView: Self.inspectorView(environment))
-            // Sidebar/inspector item styles let AppKit track their dividers in
-            // the title bar. Plain split items keep the toolbar independent.
-            navigatorItem = NSSplitViewItem(viewController: navigatorHost)
-            inspectorItem = NSSplitViewItem(viewController: inspectorHost)
+        init(sidebar: AnyView, content: AnyView, showSidebar: Bool) {
+            sidebarTarget = showSidebar
+            sidebarHost = NSHostingController(rootView: sidebar)
+            contentHost = NSHostingController(rootView: content)
+            sidebarItem = NSSplitViewItem(viewController: sidebarHost)
             super.init(nibName: nil, bundle: nil)
 
-            // AppKit owns pane sizing. The SwiftUI hosts only fill their panes.
-            navigatorHost.sizingOptions = []
-            workspaceHost.sizingOptions = []
-            inspectorHost.sizingOptions = []
+            sidebarHost.sizingOptions = []
+            contentHost.sizingOptions = []
             splitView.isVertical = true
             splitView.dividerStyle = .thin
-            let workspaceItem = NSSplitViewItem(viewController: workspaceHost)
-            workspaceItem.minimumThickness = 200
-            configurePanel(navigatorItem, minimum: 200, maximum: 360, visible: showNavigator)
-            configurePanel(inspectorItem, minimum: 220, maximum: 440, visible: showInspector)
-            addSplitViewItem(navigatorItem)
-            addSplitViewItem(workspaceItem)
-            addSplitViewItem(inspectorItem)
-        }
-
-        private func configurePanel(_ item: NSSplitViewItem, minimum: CGFloat, maximum: CGFloat, visible: Bool) {
-            item.minimumThickness = minimum
-            item.maximumThickness = maximum
-            item.holdingPriority = .defaultHigh
-            item.canCollapse = false
-            item.canCollapseFromWindowResize = false
-            item.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
-            item.isCollapsed = !visible
+            minimumThicknessForInlineSidebars = 0
+            sidebarItem.minimumThickness = 200
+            sidebarItem.maximumThickness = 360
+            sidebarItem.holdingPriority = .defaultHigh
+            sidebarItem.canCollapse = false
+            sidebarItem.canCollapseFromWindowResize = false
+            sidebarItem.collapseBehavior = .preferResizingSiblingsWithFixedSplitView
+            sidebarItem.isCollapsed = !showSidebar
+            let contentItem = NSSplitViewItem(viewController: contentHost)
+            contentItem.minimumThickness = 200
+            addSplitViewItem(sidebarItem)
+            addSplitViewItem(contentItem)
         }
 
         @available(*, unavailable)
@@ -402,45 +538,54 @@ private struct WorkspaceSplitView: NSViewControllerRepresentable {
 
         override func viewDidLayout() {
             super.viewDidLayout()
-            guard splitView.bounds.width > 0 else { return }
-            if needsNavigatorWidth, !navigatorItem.isCollapsed {
-                needsNavigatorWidth = false
+            if splitView.bounds.width > 0, needsSidebarWidth, !sidebarItem.isCollapsed {
+                needsSidebarWidth = false
                 splitView.setPosition(240, ofDividerAt: 0)
             }
-            if needsInspectorWidth, !inspectorItem.isCollapsed {
-                needsInspectorWidth = false
-                splitView.setPosition(splitView.bounds.width - 270 - splitView.dividerThickness, ofDividerAt: 1)
+        }
+
+        func updateViews(sidebar: AnyView, content: AnyView) {
+            sidebarHost.rootView = sidebar
+            contentHost.rootView = content
+        }
+
+        func setFadingSidebar(visible: Bool, animated: Bool) {
+            let changed = sidebarTarget != visible
+            sidebarTarget = visible
+            if !animated || view.window == nil {
+                guard changed || sidebarAnimationID != nil else { return }
+                sidebarAnimationID = nil
+                sidebarItem.isCollapsed = !visible
+                sidebarHost.view.alphaValue = 1
+                return
             }
-        }
-
-        func updateEnvironment(_ environment: EnvironmentValues) {
-            navigatorHost.rootView = Self.navigatorView(environment)
-            workspaceHost.rootView = AnyView(MainAreaView().environment(\.self, environment))
-            inspectorHost.rootView = Self.inspectorView(environment)
-        }
-
-        private static func navigatorView(_ environment: EnvironmentValues) -> AnyView {
-            AnyView(NavigatorView().background(Color(nsColor: .windowBackgroundColor)).environment(\.self, environment))
-        }
-
-        private static func inspectorView(_ environment: EnvironmentValues) -> AnyView {
-            AnyView(InspectorView().background(Color(nsColor: .windowBackgroundColor)).environment(\.self, environment))
-        }
-
-        func setPanels(navigator: Bool, inspector: Bool, animated: Bool) {
-            let changes = [(navigatorItem, !navigator), (inspectorItem, !inspector)].filter { item, collapsed in
-                item.isCollapsed != collapsed
+            guard changed else { return }
+            let id = UUID()
+            sidebarAnimationID = id
+            let sidebarView = sidebarHost.view
+            if visible, sidebarItem.isCollapsed {
+                sidebarView.alphaValue = 0
+                sidebarItem.isCollapsed = false
             }
-            guard !changes.isEmpty else { return }
-            if animated, view.window != nil {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.18
-                    for (item, collapsed) in changes { item.animator().isCollapsed = collapsed }
+
+            // Fade only the sidebar. Lay out the connection form once, at
+            // the start of opening or the end of closing.
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.08
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                sidebarView.animator().alphaValue = visible ? 1 : 0
+            } completionHandler: { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.sidebarAnimationID == id else { return }
+                    self.sidebarAnimationID = nil
+                    if !visible {
+                        self.sidebarItem.isCollapsed = true
+                        self.sidebarHost.view.alphaValue = 1
+                    }
                 }
-            } else {
-                for (item, collapsed) in changes { item.isCollapsed = collapsed }
             }
         }
+
     }
 }
 

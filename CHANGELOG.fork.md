@@ -11,9 +11,19 @@ Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/Seq
 - Insert new rows or update rows by the selected match columns. Update reports unmatched rows and rejects ambiguous matches.
 - Keep CSV changes in one transaction by default. With the option disabled, rows already saved are kept if an error stops processing, and the result reports how many were saved.
 
+### Workspace and Structure
+
+- Keep the connected toolbar fixed above a full-width separator. Drag each divider independently while the opposite panel stays anchored and the center keeps a usable minimum width.
+- Fade the sidebar on the connections screen without repeatedly resizing the form. Keep the selected profile and unsaved edits while toggling it.
+- Fix a sidebar crash when collapsing, filtering, or refreshing the object tree. Move the navigator filter above the tree.
+- Open tables in their own database even when two databases share a table name and schema. Keep the current selection when switching databases fails, and reload table metadata on refresh.
+- Show declared PostgreSQL types and materialized-view columns in Structure. Display simple defaults as values and preserve their SQL expressions for editing.
+- Focus the column editor on double-click, including on an already-selected row. Return saves and Escape discards the draft.
+
 ### Local validation
 
-- Passed 755 unit tests on macOS and five focused PostgreSQL integration tests for CSV and cloning.
+- Passed 758 unit tests on macOS. Focused PostgreSQL integration tests covered CSV, cloning, and structure metadata.
+- Verified sidebar filtering and refresh, column editing, and dragging each divider to both limits in the macOS app.
 - Verified from the macOS app that CSV updates skip unmatched rows and that a clone made through two independent PostgreSQL instances contains the expected data.
 
 ## Initial development snapshot · 2026-12-06

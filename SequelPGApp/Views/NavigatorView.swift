@@ -1,12 +1,18 @@
 import SwiftUI
 
 /// Sidebar: the database → schema → category → object tree, with a filter
-/// field and creation menu in a bottom bar (Xcode-style). Selection drives
+/// above it and action menus in the bottom bar. Selection drives
 /// the main area; context menus expose create / run / maintenance / drop.
 struct NavigatorView: View {
     @Environment(AppViewModel.self) var appVM
     @Environment(NavigatorViewModel.self) var navigatorVM
 
+    private struct Selection: Hashable {
+        let database: String
+        let object: DBObject
+    }
+
+    @State private var expandedAdvancedSchemas: Set<String> = []
     @State private var showCreateTable = false
     @State private var createTableSchema = ""
 
@@ -26,6 +32,8 @@ struct NavigatorView: View {
     var body: some View {
         @Bindable var appVM = appVM
         VStack(spacing: 0) {
+            filterBar
+            Divider()
             treeList
             Divider()
             bottomBar
@@ -141,14 +149,22 @@ struct NavigatorView: View {
         }
     }
 
+    private var filterBar: some View {
+        @Bindable var navigatorVM = navigatorVM
+        return SearchField(text: $navigatorVM.filterText, prompt: "Filter")
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier(A11yID.Navigator.filter)
+            .controlSize(.small)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(.bar)
+    }
+
     // MARK: - Bottom bar
 
     private var bottomBar: some View {
-        @Bindable var navigatorVM = navigatorVM
-        return HStack(spacing: 6) {
-            SearchField(text: $navigatorVM.filterText, prompt: "Filter")
-                .frame(maxWidth: .infinity)
-                .accessibilityIdentifier(A11yID.Navigator.filter)
+        HStack(spacing: 6) {
+            Spacer(minLength: 0)
 
             Menu {
                 Button("New Database…") { appVM.showCreateDatabaseSheet = true }
@@ -194,17 +210,17 @@ struct NavigatorView: View {
     // MARK: - Tree List
 
     private var treeList: some View {
-        List(selection: Binding<DBObject?>(
-            get: { navigatorVM.selectedObject },
-            set: { obj in
-                guard let obj, obj != navigatorVM.selectedObject else { return }
-                // Apply the selection synchronously so the List's `get` reads
-                // the new value on its next pass. Without this, the brief gap
-                // before the async Task runs makes SwiftUI think the selection
-                // bounced back to the old value and collapse the surrounding
-                // DisclosureGroups. Catalog queries still happen async.
-                navigatorVM.selectedObject = obj
-                Task { await appVM.selectObject(obj) }
+        List(selection: Binding<Selection?>(
+            get: {
+                navigatorVM.selectedObject.map { Selection(database: navigatorVM.connectedDatabase, object: $0) }
+            },
+            set: { selection in
+                guard let selection, !appVM.isSwitchingDatabase else { return }
+                if selection.database == navigatorVM.connectedDatabase {
+                    guard selection.object != navigatorVM.selectedObject else { return }
+                    navigatorVM.selectedObject = selection.object
+                }
+                Task { await appVM.selectNavigatorObject(selection.object, inDatabase: selection.database) }
             }
         )) {
             ForEach(navigatorVM.databases, id: \.self) { db in
@@ -222,23 +238,7 @@ struct NavigatorView: View {
         let isConnected = db == navigatorVM.connectedDatabase
         let schemas = navigatorVM.schemas(for: db)
         let binding = dbExpansionBinding(db)
-        DisclosureGroup(isExpanded: binding) {
-            if schemas.isEmpty, !navigatorVM.hasSchemasLoaded(for: db) {
-                HStack(spacing: 6) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("Loading…")
-                        .foregroundStyle(.secondary)
-                }
-            } else if schemas.isEmpty {
-                Text("No schemas")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(schemas, id: \.self) { schema in
-                    schemaNode(db: db, schema: schema)
-                }
-            }
-        } label: {
+        disclosureRow(binding, depth: 0) {
             Label {
                 Text(db)
                     .fontWeight(isConnected ? .semibold : .regular)
@@ -250,7 +250,6 @@ struct NavigatorView: View {
             .onTapGesture(count: 2) {
                 if !isConnected { Task { await appVM.switchDatabase(db) } }
             }
-            .onTapGesture { binding.wrappedValue.toggle() }
             .help(isConnected ? "Connected database" : "Double-click to switch to this database")
             .contextMenu {
                 if !isConnected {
@@ -260,6 +259,25 @@ struct NavigatorView: View {
                 }
                 Button("New Schema…") { appVM.showCreateSchemaSheet = true }
                     .disabled(!isConnected)
+            }
+        }
+        if binding.wrappedValue {
+            if schemas.isEmpty, !navigatorVM.hasSchemasLoaded(for: db) {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Loading…")
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.leading, 24)
+            } else if schemas.isEmpty {
+                Text("No schemas")
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 24)
+            } else {
+                ForEach(schemas, id: \.self) { schema in
+                    schemaNode(db: db, schema: schema)
+                }
             }
         }
     }
@@ -281,7 +299,44 @@ struct NavigatorView: View {
     @ViewBuilder
     private func schemaNode(db: String, schema: String) -> some View {
         let binding = schemaExpansionBinding(db, schema)
-        DisclosureGroup(isExpanded: binding) {
+        disclosureRow(binding, depth: 1) {
+            Label(schema, systemImage: "folder")
+                .accessibilityIdentifier(A11yID.Navigator.schema(schema))
+                .contentShape(Rectangle())
+                .contextMenu {
+                    if db == navigatorVM.connectedDatabase {
+                        Button("New Table…") {
+                            createTableSchema = schema
+                            showCreateTable = true
+                        }
+                        Button("New View…") {
+                            createSchema = schema
+                            showCreateView = true
+                        }
+                        Button("New Materialized View…") {
+                            createSchema = schema
+                            showCreateMatView = true
+                        }
+                        Button("New Function…") {
+                            createSchema = schema
+                            showCreateFunction = true
+                        }
+                        Button("New Sequence…") {
+                            createSchema = schema
+                            showCreateSequence = true
+                        }
+                        Button("New Type…") {
+                            createSchema = schema
+                            showCreateType = true
+                        }
+                        Button("New Domain…") {
+                            createSchema = schema
+                            showCreateDomain = true
+                        }
+                    }
+                }
+        }
+        if binding.wrappedValue {
             // Core categories always visible
             ForEach(navigatorVM.coreCategories, id: \.self) { category in
                 categoryNode(db: db, schema: schema, category: category)
@@ -293,9 +348,18 @@ struct NavigatorView: View {
                     categoryNode(db: db, schema: schema, category: category)
                 }
             } else if !navigatorVM.advancedCategories.isEmpty, !navigatorVM.isFiltering {
-                DisclosureGroup("More") {
+                let key = navigatorVM.schemaKey(db, schema)
+                let more = Binding(
+                    get: { expandedAdvancedSchemas.contains(key) },
+                    set: { expanded in
+                        if expanded { expandedAdvancedSchemas.insert(key) }
+                        else { expandedAdvancedSchemas.remove(key) }
+                    }
+                )
+                disclosureRow(more, depth: 2) { Text("More") }
+                if more.wrappedValue {
                     ForEach(navigatorVM.advancedCategories, id: \.self) { category in
-                        categoryNode(db: db, schema: schema, category: category)
+                        categoryNode(db: db, schema: schema, category: category, depth: 3)
                     }
                 }
             } else if navigatorVM.isFiltering {
@@ -303,41 +367,6 @@ struct NavigatorView: View {
                     categoryNode(db: db, schema: schema, category: category)
                 }
             }
-        } label: {
-            Label(schema, systemImage: "folder")
-                .accessibilityIdentifier(A11yID.Navigator.schema(schema))
-                .contentShape(Rectangle())
-                .onTapGesture { binding.wrappedValue.toggle() }
-                .contextMenu {
-                    Button("New Table…") {
-                        createTableSchema = schema
-                        showCreateTable = true
-                    }
-                    Button("New View…") {
-                        createSchema = schema
-                        showCreateView = true
-                    }
-                    Button("New Materialized View…") {
-                        createSchema = schema
-                        showCreateMatView = true
-                    }
-                    Button("New Function…") {
-                        createSchema = schema
-                        showCreateFunction = true
-                    }
-                    Button("New Sequence…") {
-                        createSchema = schema
-                        showCreateSequence = true
-                    }
-                    Button("New Type…") {
-                        createSchema = schema
-                        showCreateType = true
-                    }
-                    Button("New Domain…") {
-                        createSchema = schema
-                        showCreateDomain = true
-                    }
-                }
         }
     }
 
@@ -356,7 +385,7 @@ struct NavigatorView: View {
     // MARK: - Category Node
 
     @ViewBuilder
-    private func categoryNode(db: String, schema: String, category: ObjectCategory) -> some View {
+    private func categoryNode(db: String, schema: String, category: ObjectCategory, depth: Int = 2) -> some View {
         let isFiltering = navigatorVM.isFiltering
         let objects = navigatorVM.filteredObjects(for: db, schema: schema, category: category)
         // While filtering, categories without a match disappear and the rest
@@ -368,46 +397,7 @@ struct NavigatorView: View {
                 ? Binding<Bool>(get: { true }, set: { _ in })
                 : categoryExpansionBinding(db, schema, category)
 
-            DisclosureGroup(isExpanded: binding) {
-                ForEach(objects) { obj in
-                    Label(obj.name, systemImage: category.icon)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .help(obj.name)
-                        .accessibilityIdentifier(A11yID.Navigator.object(schema: obj.schema, name: obj.name))
-                        .tag(obj)
-                        .contextMenu {
-                            if appVM.isRunnable(obj) {
-                                Button(runMenuLabel(for: obj)) {
-                                    appVM.functionRunTarget = obj
-                                }
-                                Divider()
-                            }
-                            let ops = maintenanceOps(for: obj)
-                            if !ops.isEmpty {
-                                ForEach(ops) { op in
-                                    Button(op.rawValue) {
-                                        triggerMaintenance(op, on: obj)
-                                    }
-                                }
-                                Divider()
-                            }
-                            Button("Drop \(obj.name)…", role: .destructive) {
-                                dropTarget = obj
-                                showDropConfirmation = true
-                            }
-                        }
-                }
-                if !isFiltering, let action = createAction(for: category, schema: schema) {
-                    Button {
-                        action()
-                    } label: {
-                        Label("New \(createLabel(for: category))…", systemImage: "plus")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                }
-            } label: {
+            disclosureRow(binding, depth: depth) {
                 Label {
                     HStack {
                         Text(category.rawValue)
@@ -425,9 +415,78 @@ struct NavigatorView: View {
                     Image(systemName: category.icon)
                 }
                 .contentShape(Rectangle())
-                .onTapGesture { binding.wrappedValue.toggle() }
+            }
+            if binding.wrappedValue {
+                ForEach(objects) { obj in
+                    Label(obj.name, systemImage: category.icon)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(obj.name)
+                        .accessibilityIdentifier(A11yID.Navigator.object(schema: obj.schema, name: obj.name))
+                        .padding(.leading, CGFloat(depth + 2) * 12)
+                        .tag(Selection(database: db, object: obj))
+                        .contextMenu {
+                            if db != navigatorVM.connectedDatabase {
+                                Button("Open in \(db)") {
+                                    Task { await appVM.selectNavigatorObject(obj, inDatabase: db) }
+                                }
+                            } else {
+                                if appVM.isRunnable(obj) {
+                                    Button(runMenuLabel(for: obj)) {
+                                        appVM.functionRunTarget = obj
+                                    }
+                                    Divider()
+                                }
+                                let ops = maintenanceOps(for: obj)
+                                if !ops.isEmpty {
+                                    ForEach(ops) { op in
+                                        Button(op.rawValue) {
+                                            triggerMaintenance(op, on: obj)
+                                        }
+                                    }
+                                    Divider()
+                                }
+                                Button("Drop \(obj.name)…", role: .destructive) {
+                                    dropTarget = obj
+                                    showDropConfirmation = true
+                                }
+                            }
+                        }
+                }
+                if !isFiltering, db == navigatorVM.connectedDatabase, let action = createAction(for: category, schema: schema) {
+                    Button(action: action) {
+                        Label("New \(createLabel(for: category))…", systemImage: "plus")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, CGFloat(depth + 2) * 12)
+                }
             }
         }
+    }
+
+    /// Keep sidebar rows flat so SwiftUI never diffs a recursively expanding
+    /// outline when the database catalogs finish loading or filtering changes.
+    private func disclosureRow<Label: View>(
+        _ expanded: Binding<Bool>, depth: Int, @ViewBuilder label: () -> Label
+    ) -> some View {
+        HStack(spacing: 6) {
+            Button {
+                expanded.wrappedValue.toggle()
+            } label: {
+                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 11)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(expanded.wrappedValue ? "Collapse" : "Expand")
+            label()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { expanded.wrappedValue.toggle() }
+        }
+        .padding(.leading, CGFloat(depth) * 12)
     }
 
     private func categoryExpansionBinding(_ db: String, _ schema: String, _ category: ObjectCategory) -> Binding<Bool> {

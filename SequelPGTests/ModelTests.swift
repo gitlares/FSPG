@@ -238,6 +238,28 @@ final class ColumnInfoTests: XCTestCase {
         XCTAssertTrue(col.isNullable)
         XCTAssertEqual(col.characterMaximumLength, 255)
     }
+
+    func testDefaultDisplaySimplifiesLiteralWithoutChangingCatalogExpression() {
+        let examples: [(String?, String?)] = [
+            ("'pending'::character varying", "pending"),
+            ("'it''s ready'::character varying", "it's ready"),
+            ("''::character varying", "''"),
+            ("nextval('items_id_seq'::regclass)", "nextval('items_id_seq'::regclass)"),
+            ("now()", "now()"),
+            ("'pending'::text", "'pending'::text"),
+            ("true", "true"),
+            (nil, nil),
+        ]
+        for (expression, display) in examples {
+            let column = ColumnInfo(
+                name: "status", ordinalPosition: 1, dataType: "character varying", isNullable: false,
+                columnDefault: expression, characterMaximumLength: 32, formattedDataType: "character varying(32)"
+            )
+            XCTAssertEqual(column.displayedDefault, display)
+            XCTAssertEqual(column.columnDefault, expression)
+        }
+    }
+
 }
 
 final class QueryResultTests: XCTestCase {

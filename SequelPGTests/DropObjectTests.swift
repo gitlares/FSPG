@@ -14,8 +14,7 @@ final class DropObjectTests: AppViewModelTestCase {
     // MARK: - Delegation
 
     func testDropPassesObjectAndConnectedDatabaseToClient() async {
-        await makeConnectedVM()
-        vm.navigatorVM.connectedDatabase = "sales"
+        await makeConnectedVM(profile: makeProfile(database: "sales"))
         let objects = [
             DBObject(schema: "app", name: "t", type: .table),
             DBObject(schema: "app", name: "f(integer)", type: .function),

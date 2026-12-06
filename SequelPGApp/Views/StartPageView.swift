@@ -6,6 +6,7 @@ import SwiftUI
 struct StartPageView: View {
     @Environment(AppViewModel.self) var appVM
     @Environment(ConnectionListViewModel.self) var connectionListVM
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // MARK: - Form State
 
@@ -19,7 +20,7 @@ struct StartPageView: View {
     @State private var isTestingConnection = false
     @State private var testResult: TestConnectionResult?
     @State private var isConnecting = false
-    @State private var columnVisibility: NavigationSplitViewVisibility = .all
+    @State private var showSidebar = true
 
     private enum TestConnectionResult: Equatable {
         case success
@@ -27,13 +28,19 @@ struct StartPageView: View {
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $columnVisibility) {
-            connectionList
-                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 360)
-        } detail: {
-            detailColumn
-        }
+        StartPageSplitView(sidebar: AnyView(connectionList), content: AnyView(detailColumn),
+                        showSidebar: showSidebar, animatePanels: !reduceMotion)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    showSidebar.toggle()
+                } label: {
+                    Label(showSidebar ? "Hide Sidebar" : "Show Sidebar", systemImage: "sidebar.leading")
+                }
+                .accessibilityIdentifier(A11yID.StartPage.sidebar)
+                .help(showSidebar ? "Hide Sidebar" : "Show Sidebar")
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button {
                     createNewProfile()
@@ -42,6 +49,12 @@ struct StartPageView: View {
                 }
                 .help("Add a new connection")
             }
+        }
+        .onChange(of: connectionListVM.selectedProfileId) { _, newId in
+            switchForm(to: newId)
+        }
+        .onAppear {
+            switchForm(to: connectionListVM.selectedProfileId)
         }
         .onChange(of: appVM.isConnected) { _, connected in
             if connected { isConnecting = false }
@@ -150,12 +163,7 @@ struct StartPageView: View {
             .padding(.vertical, 6)
             .background(.bar)
         }
-        .onChange(of: connectionListVM.selectedProfileId) { _, newId in
-            switchForm(to: newId)
-        }
-        .onAppear {
-            switchForm(to: connectionListVM.selectedProfileId)
-        }
+
     }
 
     /// Saves the form back to the profile it was loaded from, then loads the
