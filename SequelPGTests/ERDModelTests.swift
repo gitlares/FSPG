@@ -27,7 +27,9 @@ final class ERDModelTests: XCTestCase {
         name: String,
         columns: [String],
         refTable: String,
-        refCols: [String]
+        refCols: [String],
+        unique: Bool = false,
+        matchesFull: Bool = false
     ) -> ConstraintInfo {
         ConstraintInfo(
             schema: "public",
@@ -37,7 +39,9 @@ final class ERDModelTests: XCTestCase {
             definition: "FOREIGN KEY (\(columns.joined(separator: ", "))) REFERENCES \(refTable)",
             columns: columns,
             referencedTable: refTable,
-            referencedColumns: refCols
+            referencedColumns: refCols,
+            foreignKeyIsUnique: unique,
+            foreignKeyMatchesFull: matchesFull
         )
     }
 
@@ -98,6 +102,37 @@ final class ERDModelTests: XCTestCase {
             foreignKeys: [fk(table: "profiles", name: "fk", columns: ["user_id"], refTable: "public.users", refCols: ["id"])]
         )
         XCTAssertEqual(diagram.edges.first?.cardinality, .oneToOne)
+    }
+
+    func testUniqueNullableForeignKeyIsOptionalOneToOne() throws {
+        let diagram = ERDDiagram.build(
+            schema: "public",
+            tables: [table("users"), table("profiles")],
+            columnsByTable: ["users": [col("id", pk: true)], "profiles": [col("id", pk: true), col("user_id")]],
+            foreignKeys: [fk(table: "profiles", name: "fk", columns: ["user_id"],
+                             refTable: "public.users", refCols: ["id"], unique: true)]
+        )
+        let edge = try XCTUnwrap(diagram.edges.first)
+        XCTAssertEqual(edge.cardinality, .oneToOne)
+        XCTAssertEqual(edge.sourceMultiplicity, "0..1")
+        XCTAssertEqual(edge.targetMultiplicity, "0..1")
+    }
+
+    func testCompositeForeignKeyOptionalityHonorsMatchFull() throws {
+        for (matchesFull, secondIsNullable, targetMultiplicity) in [
+            (false, false, "0..1"), (true, false, "1"), (true, true, "0..1"),
+        ] {
+            let diagram = ERDDiagram.build(
+                schema: "public",
+                tables: [table("customers"), table("orders")],
+                columnsByTable: ["orders": [col("region"), col("customer", nullable: secondIsNullable)]],
+                foreignKeys: [fk(table: "orders", name: "fk", columns: ["region", "customer"], refTable: "customers",
+                                 refCols: ["region", "id"], matchesFull: matchesFull)]
+            )
+            let edge = try XCTUnwrap(diagram.edges.first)
+            XCTAssertEqual(edge.sourceMultiplicity, "0..N")
+            XCTAssertEqual(edge.targetMultiplicity, targetMultiplicity)
+        }
     }
 
     func testDisplayTypeAddsCharacterLength() {

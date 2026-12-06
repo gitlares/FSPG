@@ -53,6 +53,7 @@ protocol PostgresClientProtocol: Sendable {
     func listTypes(schema: String) async throws -> [DBObject]
     func listAllSchemaObjects(schema: String) async throws -> SchemaObjects
     func getColumns(schema: String, table: String) async throws -> [ColumnInfo]
+    func getDiagramColumns(schema: String, tables: [String]) async throws -> [String: [ColumnInfo]]
     func getPrimaryKeys(schema: String, table: String) async throws -> [String]
     func getApproximateRowCount(schema: String, table: String) async throws -> Int64
     func invalidateCache() async
@@ -1994,35 +1995,71 @@ actor DatabaseClient: PostgresClientProtocol {
         for try await row in rows {
             let randomRow = PostgresRandomAccessRow(row)
             let name = try randomRow["column_name"].decode(String.self)
-            let ordinal = Int(try randomRow["ordinal_position"].decode(Int32.self))
-            let dataType = try randomRow["data_type"].decode(String.self)
-            let nullable = try randomRow["is_nullable"].decode(String.self)
-            let defaultVal = try? randomRow["column_default"].decode(String?.self)
-            let maxLength = try? randomRow["character_maximum_length"].decode(Int?.self)
-            let udtName = try? randomRow["udt_name"].decode(String?.self)
-            let numericPrecision = try? randomRow["numeric_precision"].decode(Int?.self)
-            let numericScale = try? randomRow["numeric_scale"].decode(Int?.self)
-            let isIdentityStr = try? randomRow["is_identity"].decode(String?.self)
-            let identityGeneration = try? randomRow["identity_generation"].decode(String?.self)
-
-            columns.append(ColumnInfo(
-                name: name,
-                ordinalPosition: ordinal,
-                dataType: dataType,
-                isNullable: nullable == "YES",
-                columnDefault: defaultVal ?? nil,
-                characterMaximumLength: maxLength ?? nil,
-                isPrimaryKey: pkSet.contains(name),
-                udtName: udtName ?? nil,
-                numericPrecision: numericPrecision ?? nil,
-                numericScale: numericScale ?? nil,
-                isIdentity: (isIdentityStr ?? nil) == "YES",
-                identityGeneration: identityGeneration ?? nil
-            ))
+            columns.append(try Self.decodeColumn(randomRow, isPrimaryKey: pkSet.contains(name)))
         }
         cachedColumns.set(cacheKey, columns)
         Log.db.info("Loaded \(columns.count) columns for \(cacheKey, privacy: .public)")
         return columns
+    }
+
+    func getDiagramColumns(schema: String, tables: [String]) async throws -> [String: [ColumnInfo]] {
+        guard !tables.isEmpty else { return [:] }
+        guard let client else { throw AppError.notConnected }
+        let query: PostgresQuery = """
+            SELECT cols.table_name::text AS table_name, cols.column_name, cols.ordinal_position,
+                   cols.data_type, cols.is_nullable, cols.column_default,
+                   cols.character_maximum_length, cols.udt_name, cols.numeric_precision,
+                   cols.numeric_scale, cols.is_identity, cols.identity_generation,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_constraint pk
+                       JOIN pg_attribute a ON a.attrelid = pk.conrelid AND a.attnum = ANY(pk.conkey)
+                       WHERE pk.conrelid = rel.oid AND pk.contype = 'p' AND a.attname = cols.column_name
+                   ) AS is_primary
+            FROM information_schema.columns cols
+            JOIN pg_namespace ns ON ns.nspname = cols.table_schema
+            JOIN pg_class rel ON rel.relnamespace = ns.oid AND rel.relname = cols.table_name
+            WHERE cols.table_schema = \(schema) AND cols.table_name::text = ANY(\(tables)::text[])
+            ORDER BY cols.table_name, cols.ordinal_position
+            """
+        var columnsByTable: [String: [ColumnInfo]] = [:]
+        let rows = try await client.query(query)
+        for try await row in rows {
+            let randomRow = PostgresRandomAccessRow(row)
+            let table = try randomRow["table_name"].decode(String.self)
+            let isPrimaryKey = try randomRow["is_primary"].decode(Bool.self)
+            columnsByTable[table, default: []].append(try Self.decodeColumn(randomRow, isPrimaryKey: isPrimaryKey))
+        }
+        return columnsByTable
+    }
+
+    private static func decodeColumn(_ randomRow: PostgresRandomAccessRow, isPrimaryKey: Bool) throws -> ColumnInfo {
+        let name = try randomRow["column_name"].decode(String.self)
+        let ordinal = Int(try randomRow["ordinal_position"].decode(Int32.self))
+        let dataType = try randomRow["data_type"].decode(String.self)
+        let nullable = try randomRow["is_nullable"].decode(String.self)
+        let defaultVal = try? randomRow["column_default"].decode(String?.self)
+        let maxLength = try? randomRow["character_maximum_length"].decode(Int?.self)
+        let udtName = try? randomRow["udt_name"].decode(String?.self)
+        let numericPrecision = try? randomRow["numeric_precision"].decode(Int?.self)
+        let numericScale = try? randomRow["numeric_scale"].decode(Int?.self)
+        let isIdentityStr = try? randomRow["is_identity"].decode(String?.self)
+        let identityGeneration = try? randomRow["identity_generation"].decode(String?.self)
+
+        return ColumnInfo(
+            name: name,
+            ordinalPosition: ordinal,
+            dataType: dataType,
+            isNullable: nullable == "YES",
+            columnDefault: defaultVal ?? nil,
+            characterMaximumLength: maxLength ?? nil,
+            isPrimaryKey: isPrimaryKey,
+            udtName: udtName ?? nil,
+            numericPrecision: numericPrecision ?? nil,
+            numericScale: numericScale ?? nil,
+            isIdentity: (isIdentityStr ?? nil) == "YES",
+            identityGeneration: identityGeneration ?? nil
+        )
     }
 
     func getPrimaryKeys(schema: String, table: String) async throws -> [String] {
@@ -2762,11 +2799,25 @@ actor DatabaseClient: PostgresClientProtocol {
     func listForeignKeys(schema: String) async throws -> [ConstraintInfo] {
         guard let client else { throw AppError.notConnected }
         // Schema-wide variant of `listConstraints`, restricted to FOREIGN KEY
-        // (`contype = 'f'`). One round trip yields every relationship for the ERD.
+        // (`contype = 'f'`). Check the unique key columns only: INCLUDE columns
+        // do not affect uniqueness, and a unique subset also limits the FK.
         let query: PostgresQuery = """
             SELECT t.relname AS tbl,
                    c.conname AS name,
                    pg_get_constraintdef(c.oid) AS defn,
+                   c.confmatchtype = 'f' AS matches_full,
+                   EXISTS (
+                       SELECT 1
+                       FROM pg_index i
+                       WHERE i.indrelid = c.conrelid
+                         AND i.indisunique AND i.indisvalid
+                         AND i.indpred IS NULL AND i.indexprs IS NULL
+                         AND NOT EXISTS (
+                             SELECT 1
+                             FROM unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)
+                             WHERE k.ord <= i.indnkeyatts AND NOT (k.attnum = ANY(c.conkey))
+                         )
+                   ) AS child_is_unique,
                    (SELECT ARRAY_AGG(a.attname ORDER BY k.ord)
                       FROM unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
                       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
@@ -2800,7 +2851,9 @@ actor DatabaseClient: PostgresClientProtocol {
                 schema: schema, table: table, name: name, kind: .foreignKey,
                 definition: defn, columns: cols,
                 referencedTable: refTable.flatMap { t in refSchema.map { "\($0).\(t)" } ?? t },
-                referencedColumns: refCols
+                referencedColumns: refCols,
+                foreignKeyIsUnique: try ra["child_is_unique"].decode(Bool.self),
+                foreignKeyMatchesFull: try ra["matches_full"].decode(Bool.self)
             ))
         }
         return result

@@ -49,23 +49,25 @@ enum ERDSVGRenderer {
     // MARK: - Edges
 
     private static func edgeMarkup(nodes: [ERDNode], edges: [ERDEdge]) -> String {
-        let frames = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, ERDGeometry.frame(for: $0)) })
-        let routes = ERDRouter.routes(nodeFrames: frames, edges: edges)
+        let routes = ERDRouter.routes(nodes: nodes, edges: edges)
         var out = ""
         for edge in edges {
-            guard let source = frames[edge.sourceNodeID], let target = frames[edge.targetNodeID] else { continue }
-            let route = routes[edge.id] ?? ERDGeometry.route(from: source, to: target)
-            guard let from = route.points.first, let to = route.points.last, route.points.count >= 2 else { continue }
+            let edgeRoutes = routes[edge.id] ?? []
+            for route in edgeRoutes {
+                guard let from = route.points.first, let to = route.points.last, route.points.count >= 2 else { continue }
 
-            out += "<path d=\"\(svgPathData(from: route.path))\" fill=\"none\" "
-            out += "stroke=\"\(Palette.edge)\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>\n"
-            out += "<circle cx=\"\(num(from.x))\" cy=\"\(num(from.y))\" r=\"3\" fill=\"\(Palette.foreignKey)\"/>\n"
+                out += "<path d=\"\(svgPathData(from: route.path))\" fill=\"none\" "
+                out += "stroke=\"\(Palette.edge)\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>\n"
+                out += "<circle cx=\"\(num(from.x))\" cy=\"\(num(from.y))\" r=\"3\" fill=\"\(Palette.foreignKey)\"/>\n"
 
-            let incoming = route.points[route.points.count - 2]
-            let angle = atan2(to.y - incoming.y, to.x - incoming.x)
-            out += arrowheadMarkup(at: to, angle: angle)
-            if edge.cardinality == .oneToOne {
-                out += tickMarkup(at: to, angle: angle)
+                let incoming = route.points[route.points.count - 2]
+                let angle = atan2(to.y - incoming.y, to.x - incoming.x)
+                out += arrowheadMarkup(at: to, angle: angle)
+            }
+            if let route = edgeRoutes.first, let label = ERDGeometry.cardinalityLabel(for: edge, route: route) {
+                out += text(label.text, x: label.position.x, y: label.position.y + 4,
+                            size: 11, weight: "600", color: Palette.ink2,
+                            anchor: label.extendsRight ? "start" : "end")
             }
         }
         return out
@@ -111,17 +113,6 @@ enum ERDSVGRenderer {
         return "<polygon points=\"\(points)\" fill=\"\(Palette.ink3)\"/>\n"
     }
 
-    private static func tickMarkup(at tip: CGPoint, angle: CGFloat) -> String {
-        let back: CGFloat = 11
-        let half: CGFloat = 5
-        let center = CGPoint(x: tip.x - back * cos(angle), y: tip.y - back * sin(angle))
-        let perpendicular = angle + .pi / 2
-        let a = CGPoint(x: center.x - half * cos(perpendicular), y: center.y - half * sin(perpendicular))
-        let b = CGPoint(x: center.x + half * cos(perpendicular), y: center.y + half * sin(perpendicular))
-        return "<line x1=\"\(num(a.x))\" y1=\"\(num(a.y))\" x2=\"\(num(b.x))\" y2=\"\(num(b.y))\" "
-            + "stroke=\"\(Palette.ink3)\" stroke-width=\"1.5\"/>\n"
-    }
-
     // MARK: - Nodes
 
     private static func nodeMarkup(_ node: ERDNode) -> String {
@@ -136,9 +127,8 @@ enum ERDSVGRenderer {
         out += text(node.name, x: 10, y: ERDMetrics.headerHeight / 2 + 4, size: 12, weight: "bold", color: Palette.ink)
 
         if !node.isCollapsed {
-            var y = ERDMetrics.headerHeight + ERDMetrics.bodyVerticalPadding
-            for column in node.columns {
-                let rowCenter = y + ERDMetrics.rowHeight / 2
+            for (index, column) in node.columns.enumerated() {
+                let rowCenter = ERDMetrics.columnCenterY(at: index)
                 if column.isPrimaryKey {
                     out += "<circle cx=\"16\" cy=\"\(num(rowCenter))\" r=\"3\" fill=\"\(Palette.primaryKey)\"/>\n"
                 } else if column.isForeignKey {
@@ -156,7 +146,6 @@ enum ERDSVGRenderer {
                     color: Palette.ink3,
                     anchor: "end"
                 )
-                y += ERDMetrics.rowHeight
             }
         }
         out += "</g>\n"

@@ -2,17 +2,24 @@
 
 A lightweight, native macOS PostgreSQL client inspired by Sequel Pro.
 
+## About this fork
+
+We liked [the original SequelPG](https://github.com/mihailShumilov/SequelPG) and wanted to build on it with a lighter, more responsive experience for everyday PostgreSQL work on the Mac. This fork focuses on reducing delays when browsing data, keeping large grids and diagrams responsive, and adopting modern macOS design with a compact native toolbar and Liquid Glass where supported.
+
+This is our first development snapshot. Thank you to Mihail Shumilov and the original contributors for building SequelPG and sharing it under the MIT license. We hope to propose focused improvements upstream where they fit the project's direction.
+
+See the [fork changelog](CHANGELOG.fork.md) for our changes and the [upstream changelog](CHANGELOG.md) for the inherited release history.
+
 ## Requirements
 
-- macOS 14.4 (Sonoma) or later
-- Xcode 15.0 or later
-- Swift 5.9+
+- macOS 14.4 (Sonoma) or later. Liquid Glass requires macOS 26 or later.
+- Xcode with the macOS 26.1 SDK or later. This snapshot was verified with Xcode 27.2.
 
 ## Build & Run
 
 ```bash
 # Clone the repository
-git clone <repo-url> && cd SequelPG
+git clone https://github.com/gitlares/SequelPG.git && cd SequelPG
 
 # Open in Xcode
 open SequelPG.xcodeproj

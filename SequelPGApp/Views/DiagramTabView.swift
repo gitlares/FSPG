@@ -24,47 +24,13 @@ struct DiagramTabView: View {
     // MARK: - Toolbar
 
     private var toolbar: some View {
-        HStack(spacing: 12) {
-            Picker("Schema", selection: schemaSelection) {
-                ForEach(erdVM.availableSchemas, id: \.self) { schema in
-                    Text(schema).tag(Optional(schema))
-                }
-            }
-            .labelsHidden()
-            .frame(width: 180)
-            .disabled(erdVM.isLoading || erdVM.availableSchemas.isEmpty)
-
-            Divider().frame(height: 16)
-
-            Button { applyAutoLayout() } label: {
-                Label("Auto Layout", systemImage: "rectangle.3.offgrid")
-            }
-            .help("Re-arrange tables automatically")
-            .disabled(erdVM.diagram == nil)
-
-            zoomControls
-
-            if erdVM.hasHiddenNodes {
-                Button("Show All") {
-                    erdVM.showAllNodes()
-                    appVM.saveDiagramLayout()
-                }
-                .help("Reveal hidden tables")
-            }
-
-            Spacer()
-
-            Button { reload() } label: {
-                Image(systemName: "arrow.clockwise")
-            }
-            .help("Reload diagram")
-            .disabled(erdVM.selectedSchema == nil || erdVM.isLoading)
-
-            Button { showExportSheet = true } label: {
-                Label("Export…", systemImage: "square.and.arrow.up")
-            }
-            .help("Export as PNG, SVG, or PDF")
-            .disabled(erdVM.diagram == nil || erdVM.visibleNodes.isEmpty)
+        ViewThatFits(in: .horizontal) {
+            toolbarRow(schemaWidth: 144)
+                .labelStyle(.titleAndIcon)
+            toolbarRow(schemaWidth: 96)
+                .labelStyle(.iconOnly)
+            compactToolbar(showZoomButtons: true)
+            compactToolbar(showZoomButtons: false)
         }
         .buttonStyle(.borderless)
         .controlSize(.small)
@@ -73,26 +39,135 @@ struct DiagramTabView: View {
         .background(.bar)
     }
 
-    private var zoomControls: some View {
-        HStack(spacing: 6) {
-            Button { setZoom(erdVM.scale - 0.1) } label: { Image(systemName: "minus.magnifyingglass") }
-                .help("Zoom out")
-            Text("\(Int((erdVM.scale * 100).rounded()))%")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 42)
-            Button { setZoom(erdVM.scale + 0.1) } label: { Image(systemName: "plus.magnifyingglass") }
-                .help("Zoom in")
-            Button { erdVM.fitToViewport(); appVM.saveDiagramLayout() } label: {
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
+    private func compactToolbar(showZoomButtons: Bool) -> some View {
+        HStack(spacing: 8) {
+            schemaPicker(width: 80)
+            Spacer(minLength: 0)
+            HStack(spacing: 4) {
+                if showZoomButtons { zoomOutButton }
+                zoomPercentage
+                if showZoomButtons { zoomInButton }
             }
-            .help("Fit diagram to window")
-            Button { erdVM.resetViewport(); appVM.saveDiagramLayout() } label: {
-                Image(systemName: "1.magnifyingglass")
+            .labelStyle(.iconOnly)
+            .disabled(erdVM.diagram == nil)
+            Menu {
+                autoLayoutButton
+                zoomButtons
+                if erdVM.hasHiddenNodes { showAllButton }
+                Divider()
+                reloadButton
+                exportButton
+            } label: {
+                Label("Diagram Actions", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
             }
-            .help("Reset to 100%")
+            .menuIndicator(.hidden)
+            .help("Diagram actions")
+        }
+    }
+
+    private func toolbarRow(schemaWidth: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            schemaPicker(width: schemaWidth)
+            Divider().frame(width: 1, height: 16)
+            autoLayoutButton
+            HStack(spacing: 6) {
+                zoomOutButton
+                zoomPercentage
+                zoomInButton
+                fitButton
+                resetButton
+            }
+            .labelStyle(.iconOnly)
+            .disabled(erdVM.diagram == nil)
+            if erdVM.hasHiddenNodes { showAllButton }
+            Spacer(minLength: 0)
+            reloadButton.labelStyle(.iconOnly)
+            exportButton
+        }
+        // The fit check uses the full width of a label, without line wrapping.
+        .lineLimit(1)
+    }
+
+    private func schemaPicker(width: CGFloat) -> some View {
+        Picker("Schema", selection: schemaSelection) {
+            ForEach(erdVM.availableSchemas, id: \.self) { schema in
+                Text(schema).tag(Optional(schema))
+            }
+        }
+        .labelsHidden()
+        .frame(width: width)
+        .disabled(erdVM.isLoading || erdVM.availableSchemas.isEmpty)
+    }
+
+    private var autoLayoutButton: some View {
+        Button("Auto Layout", systemImage: "rectangle.3.offgrid", action: applyAutoLayout)
+            .help("Re-arrange tables automatically")
+            .disabled(erdVM.diagram == nil)
+    }
+
+    private var showAllButton: some View {
+        Button("Show All", systemImage: "eye") {
+            erdVM.showAllNodes()
+            appVM.saveDiagramLayout()
+        }
+        .help("Reveal hidden tables")
+    }
+
+    private var reloadButton: some View {
+        Button("Reload Diagram", systemImage: "arrow.clockwise", action: reload)
+            .help("Reload diagram")
+            .disabled(erdVM.selectedSchema == nil || erdVM.isLoading)
+    }
+
+    private var exportButton: some View {
+        Button("Export…", systemImage: "square.and.arrow.up") { showExportSheet = true }
+            .help("Export as PNG, SVG, or PDF")
+            .disabled(erdVM.diagram == nil || erdVM.visibleNodes.isEmpty)
+    }
+
+    private var zoomPercentage: some View {
+        Text("\(Int((erdVM.scale * 100).rounded()))%")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .frame(width: 42)
+    }
+
+    @ViewBuilder
+    private var zoomButtons: some View {
+        Group {
+            zoomOutButton
+            zoomInButton
+            fitButton
+            resetButton
         }
         .disabled(erdVM.diagram == nil)
+    }
+
+    private var zoomOutButton: some View {
+        Button("Zoom Out", systemImage: "minus.magnifyingglass") { setZoom(erdVM.scale - 0.1) }
+            .help("Zoom out")
+    }
+
+    private var zoomInButton: some View {
+        Button("Zoom In", systemImage: "plus.magnifyingglass") { setZoom(erdVM.scale + 0.1) }
+            .help("Zoom in")
+    }
+
+    private var fitButton: some View {
+        Button("Fit Diagram to Window", systemImage: "arrow.up.left.and.arrow.down.right") {
+            erdVM.fitToViewport()
+            appVM.saveDiagramLayout()
+        }
+        .help("Fit diagram to window")
+    }
+
+    private var resetButton: some View {
+        Button("Reset to 100%", systemImage: "1.magnifyingglass") {
+            erdVM.resetViewport()
+            appVM.saveDiagramLayout()
+        }
+        .help("Reset to 100%")
     }
 
     // MARK: - Content

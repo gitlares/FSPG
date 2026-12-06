@@ -29,7 +29,7 @@ import Foundation
     /// Cached obstacle-avoiding edge routes. Recomputed only when the diagram
     /// geometry settles (load, auto-layout, collapse/hide, drag end) — never on
     /// hover, selection, or viewport changes — so those stay cheap.
-    private(set) var routes: [String: ERDGeometry.Route] = [:]
+    private(set) var routes: [String: [ERDGeometry.Route]] = [:]
 
     static let minScale: CGFloat = 0.1
     static let maxScale: CGFloat = 2.5
@@ -54,14 +54,18 @@ import Foundation
 
     /// Replaces the diagram, resetting transient selection but preserving the
     /// caller-provided node positions (auto-layout or restored layout).
-    func setDiagram(_ diagram: ERDDiagram) {
+    func setDiagram(_ diagram: ERDDiagram, restoring layout: ERDLayout? = nil) {
         self.diagram = diagram
         selectedNodeID = nil
         // Reset the viewport so a newly loaded schema doesn't inherit a stale
         // pan/zoom from the previously viewed one (which can push it off-screen).
         scale = 1
         offset = .zero
-        recomputeRoutes()
+        if let layout, layout.isReadable {
+            apply(layout: layout)
+        } else {
+            recomputeRoutes()
+        }
     }
 
     func clear() {
@@ -82,8 +86,7 @@ import Foundation
             routes = [:]
             return
         }
-        let frames = Dictionary(uniqueKeysWithValues: visibleNodes.map { ($0.id, ERDGeometry.frame(for: $0)) })
-        routes = ERDRouter.routes(nodeFrames: frames, edges: visibleEdges)
+        routes = ERDRouter.routes(nodes: visibleNodes, edges: visibleEdges)
     }
 
     // MARK: - Node mutation
@@ -130,8 +133,18 @@ import Foundation
 
     // MARK: - Viewport
 
-    func zoom(to newScale: CGFloat) {
-        scale = min(max(newScale, Self.minScale), Self.maxScale)
+    func zoom(to newScale: CGFloat, around anchor: CGPoint? = nil) {
+        guard newScale.isFinite else { return }
+        let clamped = min(max(newScale, Self.minScale), Self.maxScale)
+        guard clamped != scale else { return }
+        if let anchor {
+            let ratio = clamped / scale
+            offset = CGPoint(
+                x: anchor.x - (anchor.x - offset.x) * ratio,
+                y: anchor.y - (anchor.y - offset.y) * ratio
+            )
+        }
+        scale = clamped
     }
 
     func resetViewport() {

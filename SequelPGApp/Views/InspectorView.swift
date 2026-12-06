@@ -22,55 +22,30 @@ struct InspectorView: View {
                     Text("Select an object in the sidebar, or a row in a results grid, to inspect it.")
                 }
             } else {
-                Form {
-                    if let name = tableVM.selectedObjectName {
-                        Section("Object") {
-                            LabeledContent("Name") {
-                                Text(name)
-                                    .font(.system(.body, design: .monospaced))
-                                    .textSelection(.enabled)
-                            }
-                            LabeledContent("Rows", value: "≈ \(tableVM.approximateRowCount.formatted())")
-                            LabeledContent("Columns", value: "\(tableVM.selectedObjectColumnCount)")
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if let name = tableVM.selectedObjectName {
+                            objectSummary(name: name)
+                                .padding(.bottom, 16)
                         }
-                    }
 
-                    if let rowData = tableVM.selectedRowData, let rowIndex = tableVM.selectedRowIndex {
-                        Section {
-                            ForEach(Array(rowData.enumerated()), id: \.element.column) { _, item in
-                                rowField(column: item.column, value: item.value)
+                        if let rowData = tableVM.selectedRowData, let rowIndex = tableVM.selectedRowIndex {
+                            rowHeader(index: rowIndex)
+                                .padding(.bottom, 6)
+                            ForEach(rowData.indices, id: \.self) { index in
+                                rowField(column: rowData[index].column, value: rowData[index].value)
+                                    .padding(.vertical, 4)
                             }
-                        } header: {
-                            HStack {
-                                Text("Row \(rowIndex + 1)")
-                                Spacer()
-                                if inspectorCanDelete {
-                                    Button {
-                                        showDeleteConfirmation = true
-                                    } label: {
-                                        Image(systemName: "trash")
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .accessibilityLabel("Delete row")
-                                    .help("Delete this row")
-                                }
-                                Button {
-                                    appVM.clearSelectedRow()
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Dismiss row detail")
-                                .help("Deselect the row")
-                            }
-                        } footer: {
                             if appVM.isInspectorEditable {
                                 Text("Double-click a value to edit it.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 8)
                             }
                         }
                     }
+                    .padding(12)
                 }
-                .formStyle(.grouped)
             }
         }
         // Rebuild the O(1) column lookup only when the columns array actually
@@ -79,9 +54,8 @@ struct InspectorView: View {
         .onAppear { rebuildColumnIndexIfNeeded() }
         .onChange(of: tableVM.columns.count) { _, _ in rebuildColumnIndexIfNeeded() }
         .onChange(of: tableVM.selectedObjectName) { _, _ in rebuildColumnIndexIfNeeded() }
-        // One sheet for the rich editor (JSON / array / boolean / long text),
-        // matching the results grid. A per-row popover inside a grouped Form
-        // rendered as a blank panel on macOS 14.
+        .onChange(of: tableVM.selectedRowIndex) { _, _ in cancelInspectorEdit() }
+        // Match the results grid by presenting one sheet for rich editors.
         .sheet(item: $fieldEditorColumn) { editing in
             let column = editing.name
             let colInfo = columnInfoIndex[column]
@@ -109,6 +83,57 @@ struct InspectorView: View {
             }
         } message: {
             Text("This row will be permanently deleted from the database.")
+        }
+    }
+
+    private func objectSummary(name: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Object")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("Name")
+                    Text(name)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+                GridRow {
+                    Text("Rows")
+                    Text(tableVM.approximateRowCount.map { "≈ \($0.formatted())" } ?? "—")
+                }
+                GridRow {
+                    Text("Columns")
+                    Text(tableVM.selectedObjectColumnCount.formatted())
+                }
+            }
+        }
+    }
+
+    private func rowHeader(index: Int) -> some View {
+        HStack {
+            Text("Row \(index + 1)")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            if inspectorCanDelete {
+                Button {
+                    showDeleteConfirmation = true
+                } label: {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Delete row")
+                .help("Delete this row")
+            }
+            Button {
+                appVM.clearSelectedRow()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Dismiss row detail")
+            .help("Deselect the row")
         }
     }
 

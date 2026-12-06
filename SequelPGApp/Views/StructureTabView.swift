@@ -162,7 +162,7 @@ struct StructureTabView: View {
             Spacer()
             HStack(spacing: 12) {
                 if obj.type.hasQueryableContent {
-                    Text("≈ \(tableVM.approximateRowCount.formatted()) rows")
+                    Text(tableVM.rowCountLabel)
                 }
                 Text("\(tableVM.columns.count) columns")
                 if !tableVM.partitions.isEmpty {
@@ -249,9 +249,9 @@ struct StructureTabView: View {
                 .width(min: 50, ideal: 60, max: 80)
             }
             .tableStyle(.bordered(alternatesRowBackgrounds: true))
-            // Cap ideal height so wide tables (hundreds of columns) don't ask
-            // SwiftUI Table to render every row up-front.
-            .frame(minHeight: 160, idealHeight: CGFloat(min(120 + tableVM.columns.count * 24, 600)))
+            // Give the nested table a bounded viewport so selection changes
+            // do not make the surrounding scroll view remeasure its rows.
+            .frame(height: CGFloat(min(max(120 + tableVM.columns.count * 24, 160), 600)))
             .contextMenu(forSelectionType: String.self) { ids in
                 if isTable, let id = ids.first, let col = tableVM.columns.first(where: { $0.id == id }) {
                     Button("Drop Column \u{201C}\(col.name)\u{201D}…", role: .destructive) {
@@ -522,10 +522,12 @@ struct StructureTabView: View {
                 .foregroundStyle(field == .defaultValue && value.isEmpty ? .tertiary : .primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                // Double-click to edit: a single click selects the row, as in
-                // every other macOS table, so a stray click can't start an
-                // ALTER TABLE.
-                .onTapGesture(count: 2) {
+                // Let Table handle selection immediately while the cell
+                // independently recognizes a double-click to start editing.
+                .simultaneousGesture(TapGesture().onEnded {
+                    selectedColumnId = column.id
+                })
+                .simultaneousGesture(TapGesture(count: 2).onEnded {
                     guard isTable else { return }
                     if let prev = editingField,
                        let prevCol = tableVM.columns.first(where: { $0.name == prev.columnName })
@@ -535,7 +537,7 @@ struct StructureTabView: View {
                     editingText = value
                     editingField = (columnName: column.name, field: field)
                     editFieldFocused = true
-                }
+                }, including: isTable ? .all : .none)
         }
     }
 

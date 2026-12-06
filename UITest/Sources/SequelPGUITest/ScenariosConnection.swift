@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// Every way of connecting: auth methods, server versions, SSL modes, SSH
@@ -11,6 +12,53 @@ extension Scenarios {
                     try ui.expectEqual(try ui.scalar("SELECT count(*) FROM qa.people"), "50", "row count")
                 }
                 try ui.step("disconnect") { try ui.disconnect() }
+            },
+
+            Scenario(name: "workspace-layout", summary: "connect at minimum width and toggle the workspace panes") { ui in
+                @MainActor func resizeWindow(to width: CGFloat) throws {
+                    guard let window = ui.session.focusedWindow else { throw Failure("No connection window") }
+                    var size = CGSize(width: width, height: window.frame.height)
+                    guard let value = AXValueCreate(.cgSize, &size),
+                          AXUIElementSetAttributeValue(window.element, kAXSizeAttribute as CFString, value) == .success
+                    else { throw Failure("Could not resize the connection window") }
+                }
+                let toolbarIDs = [A11yID.Workspace.sidebar, A11yID.Workspace.mode("Query"), A11yID.Workspace.inspector]
+                @MainActor func toolbarPositions() throws -> [CGPoint] {
+                    try toolbarIDs.map { try ui.expect(id: $0).frame.origin }
+                }
+                @MainActor func expectToolbarAt(_ original: [CGPoint]) throws {
+                    for (before, after) in zip(original, try toolbarPositions()) {
+                        try ui.expect(abs(before.x - after.x) <= 1 && abs(before.y - after.y) <= 1,
+                                      "Toolbar item moved from \(before) to \(after)")
+                    }
+                }
+                try ui.step("connect at minimum width") {
+                    try resizeWindow(to: 760)
+                    try ui.connect("PG18 scram")
+                    try ui.expect(id: A11yID.Query.editor)
+                }
+                try ui.step("toggle the inspector") {
+                    try resizeWindow(to: 1150)
+                    let inspector = Query.text("No Selection", partial: true)
+                    try ui.expect(inspector)
+                    let positions = try toolbarPositions()
+                    try ui.press(id: A11yID.Workspace.inspector)
+                    try ui.expectGone(inspector)
+                    try expectToolbarAt(positions)
+                    try ui.press(id: A11yID.Workspace.inspector)
+                    try ui.expect(inspector)
+                    try expectToolbarAt(positions)
+                }
+                try ui.step("toggle the sidebar and run a query") {
+                    let positions = try toolbarPositions()
+                    try ui.press(id: A11yID.Workspace.sidebar)
+                    try ui.expectGone(.id(A11yID.Navigator.filter))
+                    try expectToolbarAt(positions)
+                    try ui.press(id: A11yID.Workspace.sidebar)
+                    try ui.expect(id: A11yID.Navigator.filter)
+                    try expectToolbarAt(positions)
+                    try ui.expectEqual(try ui.scalar("SELECT 1"), "1", "query result")
+                }
             },
 
             Scenario(name: "start-page", summary: "saved connections list, switching, add and delete") { ui in

@@ -27,7 +27,7 @@ final class SQLTextStorage: NSTextStorage {
     override func replaceCharacters(in range: NSRange, with str: String) {
         beginEditing()
         backing.replaceCharacters(in: range, with: str)
-        edited(.editedCharacters, range: range, changeInLength: str.count - range.length)
+        edited(.editedCharacters, range: range, changeInLength: str.utf16.count - range.length)
         endEditing()
     }
 
@@ -82,6 +82,7 @@ final class SQLTextStorage: NSTextStorage {
 
         // Set font on the full range (not set per-token)
         addAttribute(.font, value: documentFont, range: fullRange)
+        let keywordFont = NSFontManager.shared.convert(documentFont, toHaveTrait: .boldFontMask)
 
         // Tokenize and apply colors per token
         let tokens = SQLFormatter.tokenize(string)
@@ -97,6 +98,7 @@ final class SQLTextStorage: NSTextStorage {
             switch token.kind {
             case .keyword:
                 color = SQLSyntaxColors.keyword
+                addAttribute(.font, value: keywordFont, range: range)
             case .stringLiteral, .dollarQuoted:
                 color = SQLSyntaxColors.string
             case .lineComment, .blockComment:

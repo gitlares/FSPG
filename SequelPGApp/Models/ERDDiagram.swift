@@ -1,10 +1,7 @@
 import CoreGraphics
 import Foundation
 
-/// Relationship multiplicity between two tables, derived from foreign-key shape.
-/// `oneToOne` when the referencing columns are exactly the child's primary key
-/// (so each child row maps to one parent and vice versa); `manyToOne` otherwise
-/// (many child rows reference one parent — the common FK case).
+/// Relationship multiplicity derived from the uniqueness of the referencing key.
 enum ERDCardinality: String, Equatable, Sendable {
     case oneToOne
     case manyToOne
@@ -75,6 +72,12 @@ struct ERDEdge: Identifiable, Equatable {
     let targetNodeID: String
     let targetColumns: [String]
     let cardinality: ERDCardinality
+    var isTargetOptional = false
+
+    /// A parent can have zero matching children. The FK constrains only rows
+    /// on the child side, so its nullability affects the parent-end label.
+    var sourceMultiplicity: String { cardinality == .oneToOne ? "0..1" : "0..N" }
+    var targetMultiplicity: String { isTargetOptional ? "0..1" : "1" }
 }
 
 /// The whole diagram for one schema: the editable graph of table nodes and the
@@ -137,15 +140,23 @@ extension ERDDiagram {
         }
 
         let nodeIDs = Set(nodes.map(\.id))
+        let columnIndex = columnsByTable.mapValues { Dictionary(uniqueKeysWithValues: $0.map { ($0.name, $0) }) }
+        let primaryKeys = columnsByTable.mapValues { Set($0.filter(\.isPrimaryKey).map(\.name)) }
         let edges: [ERDEdge] = foreignKeys.compactMap { fk -> ERDEdge? in
             guard fk.kind == .foreignKey, let referenced = fk.referencedTable else { return nil }
             let sourceID = "\(fk.schema).\(fk.table)"
             let targetID = qualifiedTarget(referenced, fallbackSchema: schema)
             // Only draw edges whose both endpoints are on the canvas.
             guard nodeIDs.contains(sourceID), nodeIDs.contains(targetID) else { return nil }
-            let childPK = Set((columnsByTable[fk.table] ?? []).filter(\.isPrimaryKey).map(\.name))
-            let cardinality: ERDCardinality =
-                !childPK.isEmpty && childPK == Set(fk.columns) ? .oneToOne : .manyToOne
+            let fkColumns = Set(fk.columns)
+            let childPK = primaryKeys[fk.table] ?? []
+            let unique = fk.foreignKeyIsUnique || (!childPK.isEmpty && childPK.isSubset(of: fkColumns))
+            let columns = columnIndex[fk.table] ?? [:]
+            let nullableCount = fk.columns.count { name in
+                guard let column = columns[name] else { return false }
+                return column.isNullable && !column.isPrimaryKey
+            }
+            let optional = nullableCount > 0 && (!fk.foreignKeyMatchesFull || nullableCount == fk.columns.count)
             return ERDEdge(
                 id: fk.id,
                 constraintName: fk.name,
@@ -153,7 +164,8 @@ extension ERDDiagram {
                 sourceColumns: fk.columns,
                 targetNodeID: targetID,
                 targetColumns: fk.referencedColumns,
-                cardinality: cardinality
+                cardinality: unique ? .oneToOne : .manyToOne,
+                isTargetOptional: optional
             )
         }
 

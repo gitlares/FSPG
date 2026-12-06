@@ -6,7 +6,7 @@ Thank you for your interest in contributing to SequelPG.
 
 1. Fork the repository.
 2. Clone your fork locally.
-3. Open the project in Xcode 15+ (`open SequelPG.xcodeproj`).
+3. Check the [build requirements](README.md#requirements) and open the project in Xcode (`open SequelPG.xcodeproj`).
 4. Build and run to verify everything works.
 
 ## Branch Naming

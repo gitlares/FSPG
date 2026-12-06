@@ -112,8 +112,8 @@ final class ERDLayoutEngineTests: XCTestCase {
             cardinality: .manyToOne
         )
 
-        let routes = ERDRouter.routes(nodeFrames: frames, edges: [edge])
-        let route = routes["e"]
+        let routes = ERDRouter.routes(nodes: [left, middle, right], edges: [edge])
+        let route = routes["e"]?.first
         XCTAssertNotNil(route)
 
         // No segment of the polyline should pass through the middle card.
@@ -133,16 +133,45 @@ final class ERDLayoutEngineTests: XCTestCase {
     func testRouterIsDeterministic() {
         let a = ERDNode(schema: "public", name: "a", columns: [], position: CGPoint(x: 0, y: 0))
         let b = ERDNode(schema: "public", name: "b", columns: [], position: CGPoint(x: 500, y: 300))
-        let frames = Dictionary(uniqueKeysWithValues: [a, b].map { ($0.id, ERDGeometry.frame(for: $0)) })
         let edge = ERDEdge(
             id: "e", constraintName: "fk",
             sourceNodeID: a.id, sourceColumns: ["x"],
             targetNodeID: b.id, targetColumns: ["id"],
             cardinality: .manyToOne
         )
-        let first = ERDRouter.routes(nodeFrames: frames, edges: [edge])["e"]?.points
-        let second = ERDRouter.routes(nodeFrames: frames, edges: [edge])["e"]?.points
+        let first = ERDRouter.routes(nodes: [a, b], edges: [edge])["e"]?.first?.points
+        let second = ERDRouter.routes(nodes: [a, b], edges: [edge])["e"]?.first?.points
         XCTAssertEqual(first, second)
+    }
+
+    func testCompositeKeyRoutesConnectEachColumnPairAndFollowCollapse() throws {
+        func column(_ name: String) -> ERDColumn {
+            ERDColumn(name: name, type: "integer", isPrimaryKey: false, isForeignKey: false, isNullable: false)
+        }
+        let child = ERDNode(schema: "public", name: "child", columns: [column("region"), column("customer")])
+        var parent = ERDNode(schema: "public", name: "parent", columns: [column("id"), column("region")],
+                             position: CGPoint(x: 400, y: 130))
+        let edge = ERDEdge(
+            id: "e", constraintName: "fk",
+            sourceNodeID: child.id, sourceColumns: ["region", "customer"],
+            targetNodeID: parent.id, targetColumns: ["region", "id"],
+            cardinality: .manyToOne
+        )
+        for avoidsObstacles in [true, false] {
+            let routes = try XCTUnwrap(ERDRouter.routes(nodes: [child, parent], edges: [edge],
+                                                        avoidingObstacles: avoidsObstacles)["e"])
+            XCTAssertEqual(routes.count, 2)
+            XCTAssertEqual(routes.map { $0.points.first?.y },
+                           [ERDMetrics.columnCenterY(at: 0), ERDMetrics.columnCenterY(at: 1)])
+            XCTAssertEqual(routes.map { $0.points.last?.y },
+                           [parent.position.y + ERDMetrics.columnCenterY(at: 1),
+                            parent.position.y + ERDMetrics.columnCenterY(at: 0)])
+        }
+
+        parent.isCollapsed = true
+        let routes = try XCTUnwrap(ERDRouter.routes(nodes: [child, parent], edges: [edge])["e"])
+        XCTAssertEqual(routes.map { $0.points.last?.y },
+                       Array(repeating: parent.position.y + ERDMetrics.headerHeight / 2, count: 2))
     }
 
     func testContentBoundsIncludesNodeAndMargin() {

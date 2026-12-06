@@ -395,6 +395,7 @@ private struct GridColumnMeta {
     let info: ColumnInfo?
     let headerTitle: String
     let editorKind: FieldEditorKindResolved
+    let renderKind: CellRenderKind
     let foreignKey: ConstraintInfo?
 }
 
@@ -465,7 +466,7 @@ struct ResultsGridView: View {
     private let gridIdentifier: String?
     private let columnMinWidth: CGFloat = 100
     /// Per-column derived metadata. Indexed by display column position (i.e.
-    /// the same index passed to `cellView(rowIdx:colIdx:)`). Computed once at
+    /// the same index passed to `cellContent(rowIdx:colIdx:)`). Computed once at
     /// init so each cell render is a single subscript instead of repeated
     /// `dataType.lowercased()` / set lookups / FK-by-name dictionary walks.
     private let columnMeta: [GridColumnMeta]
@@ -514,6 +515,7 @@ struct ResultsGridView: View {
                 info: info,
                 headerTitle: headerTitle,
                 editorKind: info.map { FieldEditorKindResolved(udtName: $0.udtName, dataType: $0.dataType) } ?? .plainOrLong,
+                renderKind: CellRenderKind.from(column: info),
                 foreignKey: foreignKeyForColumn?(name)
             )
         }
@@ -552,9 +554,7 @@ struct ResultsGridView: View {
             contextMenuItems: { rowIdx in
                 buildContextMenuItems(rowIdx: rowIdx)
             },
-            renderCell: { rowIdx, colIdx in
-                AnyView(cellView(rowIdx: rowIdx, colIdx: colIdx))
-            },
+            cellContent: cellContent,
             onCmdClick: { rowIdx, colIdx in
                 handleCmdClick(row: rowIdx, col: colIdx)
             }
@@ -634,74 +634,18 @@ struct ResultsGridView: View {
         fieldEditorCell = (row: row, col: col)
     }
 
-    @ViewBuilder
-    private func cellView(rowIdx: Int, colIdx: Int) -> some View {
-        // Guard against stale row/column IDs that the table may request
-        // after the result changes (e.g., when switching tabs).
-        if rowIdx < result.rows.count, colIdx < result.rows[rowIdx].count, colIdx < columnMeta.count {
-            let cell = result.rows[rowIdx][colIdx]
-            let meta = columnMeta[colIdx]
-            let kind = meta.editorKind.resolved(forValue: cell.isNull ? "" : cell.displayString)
-            let renderKind = CellRenderKind.from(column: meta.info, cell: cell)
-            let fkInfo = meta.foreignKey
-            HStack(spacing: 4) {
-                if renderKind.alignment == .trailing { Spacer(minLength: 0) }
-                CellTypeBadge(kind: kind)
-                cellContentView(cell: cell, renderKind: renderKind)
-                if renderKind.alignment == .leading { Spacer(minLength: 0) }
-                // FK affordance. The hosting cell returns nil from hitTest so
-                // SwiftUI gestures can't fire here — the icon is visual only.
-                // Activation routes through Cmd-click or the context menu.
-                if let fkInfo, !cell.isNull, fkInfo.referencedTable != nil {
-                    Image(systemName: "arrow.up.right.square")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .help("Foreign key → \(fkInfo.referencedTable ?? ""). Cmd-click or right-click to follow.")
-                }
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .frame(maxWidth: .infinity, alignment: renderKind.alignment == .trailing ? .trailing : .leading)
-        } else {
-            Text("")
-        }
-    }
-
-    /// Renders the cell's text using a typography appropriate to its category:
-    /// dim for NULL, monospaced for values, and a dot indicator for booleans.
-    @ViewBuilder
-    private func cellContentView(cell: CellValue, renderKind: CellRenderKind) -> some View {
-        switch renderKind {
-        case .null:
-            // ‹NULL› with angle brackets distinguishes the meta-value from a
-            // literal text cell whose contents happen to be "NULL".
-            Text("‹NULL›")
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(.tertiary)
-        case .boolean:
-            let isTrue = cell.displayString == "true"
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(isTrue ? Color.green : Color.gray.opacity(0.45))
-                    .frame(width: 7, height: 7)
-                Text(isTrue ? "true" : "false")
-                    .font(.system(.body, design: .monospaced))
-            }
-        case .uuid:
-            Text(cell.displayString)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        case .binary:
-            Text(cell.displayString)
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-        case .number, .network, .date, .timestamp, .json, .text:
-            Text(cell.displayString)
-                .font(.system(.body, design: .monospaced))
-                .lineLimit(1)
-        }
+    private func cellContent(rowIdx: Int, colIdx: Int) -> DataGridView.Cell? {
+        guard result.rows.indices.contains(rowIdx), result.rows[rowIdx].indices.contains(colIdx),
+              columnMeta.indices.contains(colIdx) else { return nil }
+        let cell = result.rows[rowIdx][colIdx]
+        let meta = columnMeta[colIdx]
+        let value = cell.isNull ? "" : cell.displayString
+        return DataGridView.Cell(
+            text: cell.isNull ? "‹NULL›" : value,
+            kind: cell.isNull ? .null : meta.renderKind,
+            badge: meta.editorKind.resolved(forValue: value),
+            foreignTable: cell.isNull ? nil : meta.foreignKey?.referencedTable
+        )
     }
 
     @ViewBuilder
@@ -732,14 +676,7 @@ struct ResultsGridView: View {
 enum CellRenderKind {
     case null, boolean, number, uuid, date, timestamp, json, binary, network, text
 
-    /// Numeric values right-align so digit columns line up by magnitude. All
-    /// other categories left-align for natural reading order.
-    var alignment: HorizontalAlignment {
-        self == .number ? .trailing : .leading
-    }
-
-    static func from(column: ColumnInfo?, cell: CellValue) -> CellRenderKind {
-        if cell.isNull { return .null }
+    static func from(column: ColumnInfo?) -> CellRenderKind {
         guard let info = column else { return .text }
         let dt = info.dataType.lowercased().trimmingCharacters(in: .whitespaces)
         let udt = info.udtName?.lowercased() ?? ""
@@ -806,16 +743,20 @@ extension ColumnInfo {
 /// accelerated scrolling on large result sets, and native vertical column
 /// dividers via `gridStyleMask` that always line up with the header.
 ///
-/// Cells are still SwiftUI views — each NSTableCellView hosts an
-/// `NSHostingView` whose root view is the SwiftUI cell content. That keeps
-/// the type-aware rendering, badges, NULL styling, etc., while delegating
-/// the heavy lifting (scrolling, selection, sort, drag-resize) to AppKit.
+/// The table recycles lightweight AppKit cells as rows and columns scroll.
 struct DataGridView: NSViewRepresentable {
     struct Column {
         let id: Int
         let title: String
         let rawName: String
         let minWidth: CGFloat
+    }
+
+    struct Cell {
+        let text: String
+        let kind: CellRenderKind
+        let badge: FieldEditorKind
+        let foreignTable: String?
     }
 
     struct MenuItem {
@@ -841,7 +782,7 @@ struct DataGridView: NSViewRepresentable {
     var onDoubleClick: (Int, Int) -> Void
     var onDeleteSelected: () -> Void
     var contextMenuItems: (Int) -> [MenuItem]
-    var renderCell: (Int, Int) -> AnyView
+    var cellContent: (Int, Int) -> Cell?
     /// Cmd-click handler. Returns true to consume the event (suppressing the
     /// default multi-select toggle), false to fall through to normal handling.
     var onCmdClick: ((Int, Int) -> Bool)? = nil
@@ -895,6 +836,16 @@ struct DataGridView: NSViewRepresentable {
             coordinator?.parent.onCmdClick?(row, col) ?? false
         }
         return scrollView
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView _: NSScrollView, context _: Context) -> CGSize? {
+        // The document can be arbitrarily large. Use the viewport proposal so
+        // SwiftUI does not run Auto Layout through every attached table cell.
+        let size = proposal.replacingUnspecifiedDimensions()
+        return CGSize(
+            width: size.width.isFinite ? size.width : 10,
+            height: size.height.isFinite ? size.height : 10
+        )
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
@@ -1018,17 +969,10 @@ struct DataGridView: NSViewRepresentable {
                   row >= 0, row < parent.rowCount
             else { return nil }
 
-            // We always recreate the hosting view's root view — SwiftUI cell
-            // content is cheap and this is the simplest path to "always
-            // reflects the latest model state".
-            let view = parent.renderCell(row, colId)
-
-            if let cellView = tableView.makeView(withIdentifier: cellIdentifier, owner: self) as? HostingCellView {
-                cellView.update(rootView: view)
-                return cellView
-            }
-            let cellView = HostingCellView(rootView: view)
+            let cellView = tableView.makeView(withIdentifier: cellIdentifier, owner: self) as? GridCellView
+                ?? GridCellView()
             cellView.identifier = cellIdentifier
+            cellView.update(parent.cellContent(row, colId))
             return cellView
         }
 
@@ -1084,42 +1028,84 @@ struct DataGridView: NSViewRepresentable {
         }
     }
 
-    // MARK: - HostingCellView
+    private final class GridCellView: NSTableCellView {
+        private static let valueFont = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        private static let labelHeight = ceil(valueFont.ascender - valueFont.descender + valueFont.leading) + 2
+        private static let symbols = Dictionary(uniqueKeysWithValues:
+            ["curlybraces", "list.bullet.rectangle", "switch.2", "text.alignleft", "circle.fill", "arrow.up.right.square"].compactMap { name in
+                NSImage(systemSymbolName: name, accessibilityDescription: nil).map { (name, $0) }
+            })
 
-    /// NSTableCellView that hosts a SwiftUI view edge-to-edge. Reused across
-    /// scrolling via NSTableView's normal recycling.
-    ///
-    /// Hit-testing returns nil so mouse events bypass the SwiftUI subtree and
-    /// reach the underlying NSTableView — that's what makes single-click row
-    /// selection work on the *first* click. SwiftUI cells are display-only;
-    /// in-place editing happens via the field-editor sheet.
-    private final class HostingCellView: NSTableCellView {
-        private var hosting: NSHostingView<AnyView>
+        private let label = NSTextField(labelWithString: "")
+        private let badge = NSImageView()
+        private let indicator = NSImageView()
+        private let foreignKey = NSImageView()
 
-        init(rootView: AnyView) {
-            hosting = NSHostingView(rootView: rootView)
+        init() {
             super.init(frame: .zero)
-            hosting.translatesAutoresizingMaskIntoConstraints = false
-            addSubview(hosting)
-            NSLayoutConstraint.activate([
-                hosting.leadingAnchor.constraint(equalTo: leadingAnchor),
-                hosting.trailingAnchor.constraint(equalTo: trailingAnchor),
-                hosting.topAnchor.constraint(equalTo: topAnchor),
-                hosting.bottomAnchor.constraint(equalTo: bottomAnchor),
-            ])
+            label.font = Self.valueFont
+            label.maximumNumberOfLines = 1
+            label.lineBreakMode = .byTruncatingTail
+            textField = label
+            for icon in [badge, indicator, foreignKey] {
+                icon.imageScaling = .scaleProportionallyDown
+                icon.setAccessibilityElement(false)
+                addSubview(icon)
+            }
+            addSubview(label)
+            indicator.image = Self.symbols["circle.fill"]
+            foreignKey.image = Self.symbols["arrow.up.right.square"]
+            foreignKey.contentTintColor = .secondaryLabelColor
         }
 
         @available(*, unavailable)
         required init?(coder: NSCoder) { fatalError("not used") }
 
-        func update(rootView: AnyView) {
-            hosting.rootView = rootView
+        func update(_ content: Cell?) {
+            let kind = content?.kind ?? .text
+            let isTrue = content?.text == "true"
+            label.stringValue = kind == .boolean ? (isTrue ? "true" : "false") : content?.text ?? ""
+            label.alignment = kind == .number ? .right : .left
+            switch kind {
+            case .null, .binary: label.textColor = .tertiaryLabelColor
+            case .uuid: label.textColor = .secondaryLabelColor
+            default: label.textColor = .labelColor
+            }
+            let badgeKind = content?.badge ?? .plain
+            badge.image = badgeKind == .plain ? nil : Self.symbols[badgeKind.badgeIcon]
+            badge.isHidden = badge.image == nil
+            if !badge.isHidden { badge.contentTintColor = NSColor(badgeKind.badgeColor).withAlphaComponent(0.7) }
+            indicator.isHidden = kind != .boolean
+            if !indicator.isHidden { indicator.contentTintColor = isTrue ? .systemGreen : .tertiaryLabelColor }
+            foreignKey.isHidden = content?.foreignTable == nil
+            toolTip = (content?.foreignTable).map { "Foreign key → \($0). Cmd-click or right-click to follow." }
+            needsLayout = true
         }
 
-        // Catch the click at the cell level — if we let it fall through to
-        // the inner NSHostingView, SwiftUI's gesture machinery absorbs the
-        // mouseDown without doing anything useful, and the table never gets
-        // a chance to select.
+        override func layout() {
+            super.layout()
+            var leading: CGFloat = 6
+            var trailing = bounds.maxX - 6
+            if !foreignKey.isHidden {
+                foreignKey.frame = NSRect(x: trailing - 10, y: bounds.midY - 5, width: 10, height: 10)
+                trailing -= 14
+            }
+            if !badge.isHidden {
+                let x = label.alignment == .right
+                    ? max(leading, trailing - ceil(label.cell?.cellSize.width ?? 0) - 14)
+                    : leading
+                badge.frame = NSRect(x: x, y: bounds.midY - 5, width: 10, height: 10)
+                leading = x + 14
+            }
+            if !indicator.isHidden {
+                indicator.frame = NSRect(x: leading, y: bounds.midY - 3.5, width: 7, height: 7)
+                leading += 12
+            }
+            label.frame = NSRect(x: leading, y: bounds.midY - Self.labelHeight / 2,
+                                 width: max(0, trailing - leading), height: Self.labelHeight)
+        }
+
+        // Labels are display-only; let NSTableView handle selection and edits.
         override func hitTest(_ point: NSPoint) -> NSView? {
             frame.contains(point) ? self : nil
         }

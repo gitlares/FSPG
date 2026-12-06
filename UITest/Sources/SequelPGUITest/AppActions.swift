@@ -22,7 +22,7 @@ extension ScenarioContext {
         if let profile { try selectProfile(profile) }
         try press(id: A11yID.StartPage.connect)
         do {
-            try expect(Query(role: "AXRadioButton", label: "Query"), timeout: timeout)
+            try expect(id: A11yID.Query.editor, timeout: timeout)
         } catch {
             let alert = alertText
             throw Failure("workspace did not open" + (alert.isEmpty ? "" : "; alert: \(alert)"))
@@ -62,9 +62,14 @@ extension ScenarioContext {
 
     /// Switches the main mode: Structure, Content, Definition, Query or Diagram.
     func mode(_ name: String) throws {
-        try press(Query(role: "AXRadioButton", label: name))
-        try session.waitUntil("mode \(name)") {
-            session.find(Query(role: "AXRadioButton", label: name)).first?.value == "1"
+        let control = Query.id(A11yID.Workspace.mode(name))
+        if session.find(control).isEmpty {
+            try session.menu(["View", name])
+        } else {
+            try press(control)
+            try session.waitUntil("mode \(name)") {
+                session.find(control).first.map { $0.value == "1" || $0.isSelected } ?? false
+            }
         }
     }
 

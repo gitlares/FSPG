@@ -8,6 +8,7 @@ enum ERDMetrics {
     static let nodeWidth: CGFloat = 220
     static let headerHeight: CGFloat = 34
     static let rowHeight: CGFloat = 22
+    static let headerDividerHeight: CGFloat = 1
     /// Vertical padding above/below the column rows inside a node body.
     static let bodyVerticalPadding: CGFloat = 6
     static let gridGapX: CGFloat = 56
@@ -19,7 +20,11 @@ enum ERDMetrics {
     /// Rendered height of a node given its column count and collapsed state.
     static func nodeHeight(columnCount: Int, collapsed: Bool) -> CGFloat {
         if collapsed { return headerHeight }
-        return headerHeight + bodyVerticalPadding * 2 + CGFloat(max(columnCount, 1)) * rowHeight
+        return headerHeight + headerDividerHeight + bodyVerticalPadding * 2 + CGFloat(max(columnCount, 1)) * rowHeight
+    }
+
+    static func columnCenterY(at index: Int) -> CGFloat {
+        headerHeight + headerDividerHeight + bodyVerticalPadding + (CGFloat(index) + 0.5) * rowHeight
     }
 
     static func size(of node: ERDNode) -> CGSize {
@@ -36,7 +41,9 @@ enum ERDLayoutEngine {
     /// Computes a top-left origin for every node. Independent of view state, so
     /// it can be unit-tested without SwiftUI or a database.
     static func layout(nodes: [ERDNode], edges: [ERDEdge]) -> [String: CGPoint] {
-        guard nodes.count > 1 else { return gridLayout(nodes: nodes, edges: edges) }
+        // Pairwise repulsion becomes quadratic. Large schemas start with the
+        // deterministic, non-overlapping grid instead.
+        guard (2...96).contains(nodes.count) else { return gridLayout(nodes: nodes, edges: edges) }
 
         let ids = nodes.map(\.id)
         let sizes = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, ERDMetrics.size(of: $0)) })
@@ -255,6 +262,24 @@ enum ERDLayoutEngine {
 /// Pure geometry shared by the on-screen Canvas and the SVG/image exporters, so
 /// node frames and edge routes are computed identically everywhere.
 enum ERDGeometry {
+    struct CardinalityLabel {
+        let text: String
+        let position: CGPoint
+        let extendsRight: Bool
+    }
+
+    static func cardinalityLabel(for edge: ERDEdge, route: Route) -> CardinalityLabel? {
+        guard let source = route.points.first, route.points.count >= 2 else { return nil }
+        let right = route.points[1].x >= source.x
+        // Foreign keys can share a target column and the final path segment.
+        // Keep both multiplicities together on the branch leaving the FK.
+        return CardinalityLabel(
+            text: "\(edge.sourceMultiplicity) → \(edge.targetMultiplicity)",
+            position: CGPoint(x: source.x + (right ? 4 : -4), y: source.y - 9),
+            extendsRight: right
+        )
+    }
+
     /// One routed relationship: the ordered waypoints (first = child border,
     /// last = parent border) and a stroked path with rounded corners.
     struct Route {

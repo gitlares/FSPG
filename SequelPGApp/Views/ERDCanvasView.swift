@@ -15,15 +15,12 @@ struct ERDCanvasView: View {
     // Gesture anchors captured on first change, mirroring the SidebarResizeHandle
     // pattern (start value + delta) used elsewhere in the app.
     @State private var panStart: CGPoint?
-    @State private var magnifyStart: CGFloat?
     @State private var nodeDragStart: [String: CGPoint] = [:]
     /// While a node is being dragged we use cheap direct edge routing; the full
     /// obstacle-avoiding router runs once the drag ends.
     @State private var isDraggingNode = false
     /// Relationship line currently under the cursor.
     @State private var hoveredEdgeID: String?
-    /// Local monitor for ⌘+scroll-wheel zoom, active only while the canvas shows.
-    @State private var scrollMonitor: Any?
 
     private var contentSize: CGSize {
         ERDGeometry.contentBounds(of: erdVM.visibleNodes)
@@ -45,7 +42,11 @@ struct ERDCanvasView: View {
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .clipped()
             .coordinateSpace(name: Self.space)
-            .simultaneousGesture(magnifyGesture)
+            .background {
+                CanvasZoomInput { factor, anchor in
+                    erdVM.zoom(to: erdVM.scale * factor, around: anchor)
+                }
+            }
             .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
                 switch phase {
                 case let .active(location):
@@ -63,38 +64,13 @@ struct ERDCanvasView: View {
             .onAppear {
                 erdVM.viewportSize = geo.size
                 autoFitIfDefault()
-                installScrollMonitor()
             }
             .onChange(of: geo.size) { _, newSize in
                 erdVM.viewportSize = newSize
                 autoFitIfDefault()
             }
-            .onDisappear { removeScrollMonitor() }
+            .onDisappear { appVM.saveDiagramLayout() }
         }
-    }
-
-    /// ⌘+scroll (trackpad or mouse wheel) zooms the canvas — the trackpad pinch
-    /// is already handled by `magnifyGesture`. The monitor is installed only
-    /// while the canvas is visible and consumes the event when ⌘ is held.
-    private func installScrollMonitor() {
-        guard scrollMonitor == nil else { return }
-        let vm = erdVM
-        scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard event.modifierFlags.contains(.command) else { return event }
-            let deltaY = event.scrollingDeltaY
-            MainActor.assumeIsolated {
-                vm.zoom(to: vm.scale * (1 - deltaY * 0.004))
-            }
-            return nil
-        }
-    }
-
-    private func removeScrollMonitor() {
-        if let monitor = scrollMonitor {
-            NSEvent.removeMonitor(monitor)
-            scrollMonitor = nil
-        }
-        appVM.saveDiagramLayout()
     }
 
     /// Fits the diagram to the viewport only when the viewport is still at its
@@ -176,8 +152,9 @@ struct ERDCanvasView: View {
         let tolerance = 8 / max(erdVM.scale, 0.1)
         var bestID: String?
         var bestDistance = CGFloat.greatestFiniteMagnitude
-        for (id, route) in erdVM.routes {
-            let distance = ERDGeometry.distance(from: point, toPolyline: route.points)
+        for (id, routes) in erdVM.routes {
+            let distance = routes.map { ERDGeometry.distance(from: point, toPolyline: $0.points) }
+                .min() ?? .greatestFiniteMagnitude
             if distance < tolerance, distance < bestDistance {
                 bestDistance = distance
                 bestID = id
@@ -198,17 +175,70 @@ struct ERDCanvasView: View {
                 appVM.saveDiagramLayout()
             }
     }
+}
 
-    private var magnifyGesture: some Gesture {
-        MagnifyGesture()
-            .onChanged { value in
-                let start = magnifyStart ?? erdVM.scale
-                if magnifyStart == nil { magnifyStart = start }
-                erdVM.zoom(to: start * value.magnification)
+/// Read native magnification events over the viewport, including over draggable
+/// tables. The view never intercepts mouse clicks or drags.
+private struct CanvasZoomInput: NSViewRepresentable {
+    var onZoom: (CGFloat, CGPoint) -> Void
+
+    func makeNSView(context _: Context) -> EventView { EventView() }
+    func updateNSView(_ view: EventView, context _: Context) { view.onZoom = onZoom }
+
+    static func dismantleNSView(_ view: EventView, coordinator _: ()) {
+        view.removeMonitor()
+    }
+
+    final class EventView: NSView {
+        var onZoom: ((CGFloat, CGPoint) -> Void)?
+        private var monitor: Any?
+        private var pinchAnchor: CGPoint?
+
+        override var isFlipped: Bool { true }
+
+        override func hitTest(_: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            removeMonitor()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel]) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self else { return event }
+                    return self.handle(event)
+                }
             }
-            .onEnded { _ in
-                magnifyStart = nil
-                appVM.saveDiagramLayout()
+        }
+
+        func removeMonitor() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            pinchAnchor = nil
+        }
+
+        private func handle(_ event: NSEvent) -> NSEvent? {
+            guard let window else { return event }
+            let location: CGPoint
+            if let eventWindow = event.window {
+                guard eventWindow === window else { return event }
+                location = event.locationInWindow
+            } else {
+                guard window.isKeyWindow else { return event }
+                location = window.convertPoint(fromScreen: event.locationInWindow)
             }
+            let point = convert(location, from: nil)
+
+            if event.type == .magnify {
+                if event.phase == .began { pinchAnchor = nil }
+                guard let anchor = pinchAnchor ?? (visibleRect.contains(point) ? point : nil) else { return event }
+                if event.phase != .cancelled { onZoom?(1 + event.magnification, anchor) }
+                pinchAnchor = event.phase == .ended || event.phase == .cancelled ? nil : anchor
+                return nil
+            }
+
+            guard event.modifierFlags.contains(.command), visibleRect.contains(point) else { return event }
+            onZoom?(exp(-event.scrollingDeltaY * 0.004), point)
+            return nil
+        }
     }
 }

@@ -86,16 +86,26 @@ struct SQLEditorView: NSViewRepresentable {
             coordinator.forceCompletion(in: textView)
         }
 
-        textStorage.onChange = { [weak coordinator = context.coordinator] newText in
-            coordinator?.storageDidChange(newText)
-        }
-
         let scrollView = NSScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
         scrollView.documentView = textView
         scrollView.drawsBackground = true
         scrollView.backgroundColor = Theme.bgNS
+
+        let ruler = SQLLineNumberRuler(scrollView: scrollView, orientation: .verticalRuler)
+        ruler.clientView = textView
+        ruler.updateLines(text, font: font)
+        scrollView.verticalRulerView = ruler
+        scrollView.hasVerticalRuler = true
+        scrollView.rulersVisible = true
+        scrollView.contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(ruler, selector: #selector(SQLLineNumberRuler.scrollBoundsDidChange),
+                                               name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        textStorage.onChange = { [weak coordinator, weak ruler, weak textView] newText in
+            if let font = textView?.font { ruler?.updateLines(newText, font: font) }
+            coordinator?.storageDidChange(newText)
+        }
 
         context.coordinator.textStorage = textStorage
 
@@ -115,6 +125,7 @@ struct SQLEditorView: NSViewRepresentable {
         if textView.font != font {
             textView.font = font
             storage.updateFont(font)
+            (nsView.verticalRulerView as? SQLLineNumberRuler)?.updateLines(storage.string, font: font)
         }
 
         guard context.coordinator.metadata != completionMetadata else {
@@ -256,6 +267,82 @@ struct SQLEditorView: NSViewRepresentable {
             }
             return true
         }
+    }
+}
+
+/// Draws one number per SQL line, even when TextKit wraps it across rows.
+final class SQLLineNumberRuler: NSRulerView {
+    private(set) var lineStarts = [0]
+    private var numberFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+
+    func updateLines(_ text: String, font: NSFont) {
+        let document = text as NSString
+        lineStarts = [0]
+        var offset = 0
+        while offset < document.length {
+            var end = 0
+            var contentsEnd = 0
+            document.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: offset, length: 0))
+            if contentsEnd < end { lineStarts.append(end) }
+            offset = end
+        }
+        numberFont = .monospacedDigitSystemFont(ofSize: max(9, font.pointSize - 1), weight: .regular)
+        let digits = String(repeating: "8", count: max(2, String(lineStarts.count).count))
+        let width = ceil((digits as NSString).size(withAttributes: [.font: numberFont]).width) + 16
+        if ruleThickness != width { ruleThickness = width }
+        needsDisplay = true
+    }
+
+    @objc func scrollBoundsDidChange(_ notification: Notification) {
+        needsDisplay = true
+    }
+
+    override func drawHashMarksAndLabels(in rect: NSRect) {
+        guard let textView = clientView as? NSTextView, let layout = textView.layoutManager,
+              let container = textView.textContainer, let storage = textView.textStorage else { return }
+
+        Theme.bgNS.setFill()
+        rect.fill()
+        NSColor.separatorColor.setFill()
+        NSRect(x: bounds.maxX - 1, y: rect.minY, width: 1, height: rect.height).fill()
+
+        let origin = textView.textContainerOrigin
+        let visible = textView.visibleRect.offsetBy(dx: -origin.x, dy: -origin.y)
+        let glyphs = layout.glyphRange(forBoundingRect: visible, in: container)
+        let characters = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+        let attributes: [NSAttributedString.Key: Any] = [.font: numberFont, .foregroundColor: NSColor.secondaryLabelColor]
+
+        var line = firstLineStarting(atOrAfter: characters.location)
+        while line < lineStarts.count, lineStarts[line] <= NSMaxRange(characters) {
+            let start = lineStarts[line]
+            let fragment: NSRect
+            if start < storage.length {
+                let glyph = layout.glyphIndexForCharacter(at: start)
+                fragment = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            } else {
+                fragment = layout.extraLineFragmentRect
+            }
+            let label = String(line + 1) as NSString
+            let size = label.size(withAttributes: attributes)
+            let point = convert(NSPoint(x: 0, y: origin.y + fragment.midY), from: textView)
+            label.draw(at: NSPoint(x: bounds.maxX - size.width - 8, y: point.y - size.height / 2),
+                       withAttributes: attributes)
+            line += 1
+        }
+    }
+
+    private func firstLineStarting(atOrAfter offset: Int) -> Int {
+        var lower = 0
+        var upper = lineStarts.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            if lineStarts[middle] < offset {
+                lower = middle + 1
+            } else {
+                upper = middle
+            }
+        }
+        return lower
     }
 }
 

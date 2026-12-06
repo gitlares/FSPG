@@ -3,9 +3,8 @@ import Foundation
 
 /// Obstacle-avoiding orthogonal edge router for the ERD. Routes every foreign-key
 /// connector through the corridors *between* table cards using A* on a coordinate
-/// grid, so a relationship line never passes through a table. Attach points are
-/// distributed along each card side and a turn penalty plus deterministic
-/// routing order keep the lines tidy and reduce (though cannot fully eliminate)
+/// grid, keeping the routes outside of table cards. Each paired column
+/// has its own route. A turn penalty and deterministic routing order reduce
 /// line-to-line crossings.
 ///
 /// Pure and deterministic — no SwiftUI, no database — so it is unit-testable and
@@ -19,71 +18,57 @@ enum ERDRouter {
     /// Cost added per already-routed line a candidate segment would cross.
     private static let crossingPenalty: CGFloat = 200
 
-    enum Side: Hashable {
-        case left, right, top, bottom
-        var isHorizontal: Bool { self == .left || self == .right }
-    }
-
-    /// Routes all edges. Returns a route per edge id; edges whose endpoints are
-    /// missing from `nodeFrames` are skipped.
-    static func routes(nodeFrames: [String: CGRect], edges: [ERDEdge]) -> [String: ERDGeometry.Route] {
-        let obstacles = Array(nodeFrames.values)
-        guard !obstacles.isEmpty, !edges.isEmpty else { return [:] }
-
-        // Route shortest connections first so they claim direct paths and longer
-        // ones detour; ties broken by id for determinism.
-        let routable = edges
-            .filter { nodeFrames[$0.sourceNodeID] != nil && nodeFrames[$0.targetNodeID] != nil }
+    /// Routes each pair in a foreign key. The routes share the constraint ID
+    /// so hovering any pair can highlight the entire relationship.
+    static func routes(nodes: [ERDNode], edges: [ERDEdge], avoidingObstacles: Bool = true) -> [String: [ERDGeometry.Route]] {
+        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let frames = nodesByID.mapValues(ERDGeometry.frame(for:))
+        let obstacles = nodes.map(ERDGeometry.frame(for:))
+        let connections = edges
             .sorted { lhs, rhs in
-                let dl = centerDistance(lhs, nodeFrames)
-                let dr = centerDistance(rhs, nodeFrames)
-                if dl != dr { return dl < dr }
-                return lhs.id < rhs.id
+                let dl = centerDistance(lhs, frames)
+                let dr = centerDistance(rhs, frames)
+                return dl == dr ? lhs.id < rhs.id : dl < dr
             }
+            .flatMap { attachments(for: $0, nodes: nodesByID, frames: frames) }
+        guard !connections.isEmpty else { return [:] }
 
-        // Resolve attach points (distributed along each card side) and stubs.
-        let attachments = attachmentPoints(for: routable, nodeFrames: nodeFrames)
-
-        // Build the routing grid from card-edge corridors plus attach/stub lines.
-        var xValues = Set<CGFloat>()
-        var yValues = Set<CGFloat>()
-        for rect in obstacles {
-            xValues.insert(rect.minX - clearance)
-            xValues.insert(rect.maxX + clearance)
-            yValues.insert(rect.minY - clearance)
-            yValues.insert(rect.maxY + clearance)
-        }
-        for attachment in attachments.values {
-            xValues.insert(attachment.source.attach.x); xValues.insert(attachment.source.stub.x)
-            yValues.insert(attachment.source.attach.y); yValues.insert(attachment.source.stub.y)
-            xValues.insert(attachment.target.attach.x); xValues.insert(attachment.target.stub.x)
-            yValues.insert(attachment.target.attach.y); yValues.insert(attachment.target.stub.y)
-        }
-        // Add extra lanes inside wide gaps so parallel lines can spread out.
-        let xs = withLanes(xValues.sorted())
-        let ys = withLanes(yValues.sorted())
-
-        var result: [String: ERDGeometry.Route] = [:]
-        var used: [(CGPoint, CGPoint)] = [] // segments already routed, for crossing penalty
-        for edge in routable {
-            guard let ends = attachments[edge.id] else { continue }
-            let interior = astar(
-                from: ends.source.stub, to: ends.target.stub,
-                xs: xs, ys: ys, obstacles: obstacles, used: used
-            )
-            let points: [CGPoint]
-            if let interior, interior.count >= 2 {
-                points = simplify([ends.source.attach] + interior + [ends.target.attach])
-            } else {
-                // No grid path found — fall back to a direct stubbed connector.
-                points = simplify([ends.source.attach, ends.source.stub, ends.target.stub, ends.target.attach])
+        // Dense diagrams use direct connectors to bound routing cost. Both
+        // modes retain the same column attachments and relationship labels.
+        let useObstacleRouting = avoidingObstacles && nodes.count <= 96 && connections.count <= 180
+        var xs: [CGFloat] = []
+        var ys: [CGFloat] = []
+        if useObstacleRouting {
+            var xValues = Set<CGFloat>()
+            var yValues = Set<CGFloat>()
+            for rect in obstacles {
+                xValues.formUnion([rect.minX - clearance, rect.maxX + clearance])
+                yValues.formUnion([rect.minY - clearance, rect.maxY + clearance])
             }
-            result[edge.id] = ERDGeometry.Route(
+            for connection in connections {
+                xValues.formUnion([connection.source.stub.x, connection.target.stub.x])
+                yValues.formUnion([connection.source.stub.y, connection.target.stub.y])
+            }
+            xs = withLanes(xValues.sorted())
+            ys = withLanes(yValues.sorted())
+        }
+
+        var result: [String: [ERDGeometry.Route]] = [:]
+        var used: [(CGPoint, CGPoint)] = []
+        for connection in connections {
+            let source = connection.source
+            let target = connection.target
+            let interior = useObstacleRouting && source.stub != target.stub ? astar(
+                from: source.stub, to: target.stub, xs: xs, ys: ys, obstacles: obstacles, used: used
+            ) : nil
+            let points = simplify([source.attach] + (interior ?? directInterior(connection)) + [target.attach])
+            let route = ERDGeometry.Route(
                 points: points,
                 path: ERDGeometry.roundedPath(points, radius: ERDMetrics.edgeCornerRadius)
             )
-            for index in 0 ..< points.count - 1 {
-                used.append((points[index], points[index + 1]))
+            result[connection.edgeID, default: []].append(route)
+            if useObstacleRouting {
+                used.append(contentsOf: zip(points, points.dropFirst()))
             }
         }
         return result
@@ -118,97 +103,64 @@ enum ERDRouter {
     private struct Anchor {
         let attach: CGPoint
         let stub: CGPoint
+        let exitsRight: Bool
     }
 
     private struct Attachment {
+        let edgeID: String
         let source: Anchor
         let target: Anchor
     }
 
-    private struct SideKey: Hashable {
-        let nodeID: String
-        let side: Side
+    private static func attachments(
+        for edge: ERDEdge,
+        nodes: [String: ERDNode],
+        frames: [String: CGRect]
+    ) -> [Attachment] {
+        guard let source = nodes[edge.sourceNodeID], let target = nodes[edge.targetNodeID],
+              let sourceFrame = frames[source.id], let targetFrame = frames[target.id]
+        else { return [] }
+
+        let sourceRight = targetFrame.maxX > sourceFrame.minX
+        let targetRight = sourceFrame.maxX > targetFrame.minX
+        let pairs: [(String?, String?)] = zip(edge.sourceColumns, edge.targetColumns).map { ($0, $1) }
+        let columns = pairs.isEmpty ? [(nil, nil)] : pairs
+        return columns.map { sourceColumn, targetColumn in
+            Attachment(
+                edgeID: edge.id,
+                source: anchor(node: source, frame: sourceFrame, column: sourceColumn, right: sourceRight),
+                target: anchor(node: target, frame: targetFrame, column: targetColumn, right: targetRight)
+            )
+        }
     }
 
-    private static func attachmentPoints(
-        for edges: [ERDEdge],
-        nodeFrames: [String: CGRect]
-    ) -> [String: Attachment] {
-        // Decide the exit side for each endpoint, then group endpoints by the
-        // side they share so we can spread them evenly along that edge.
-        struct EndpointRef {
-            let edgeID: String
-            let isSource: Bool
-            let otherCenter: CGPoint
-        }
-        var sideOf: [String: (source: Side, target: Side)] = [:]
-        var groups: [SideKey: [EndpointRef]] = [:]
-
-        for edge in edges {
-            guard let s = nodeFrames[edge.sourceNodeID], let t = nodeFrames[edge.targetNodeID] else { continue }
-            let sc = CGPoint(x: s.midX, y: s.midY)
-            let tc = CGPoint(x: t.midX, y: t.midY)
-            let sourceSide = side(from: sc, toward: tc)
-            let targetSide = side(from: tc, toward: sc)
-            sideOf[edge.id] = (sourceSide, targetSide)
-            groups[SideKey(nodeID: edge.sourceNodeID, side: sourceSide), default: []]
-                .append(EndpointRef(edgeID: edge.id, isSource: true, otherCenter: tc))
-            groups[SideKey(nodeID: edge.targetNodeID, side: targetSide), default: []]
-                .append(EndpointRef(edgeID: edge.id, isSource: false, otherCenter: sc))
-        }
-
-        var anchors: [String: Anchor] = [:] // key "edgeID#s" / "edgeID#t"
-        for (key, refs) in groups {
-            guard let frame = nodeFrames[key.nodeID] else { continue }
-            // Order endpoints along the side by the position of their counterpart,
-            // so lines leaving a side don't immediately swap order and cross.
-            let ordered = refs.sorted { lhs, rhs in
-                key.side.isHorizontal ? lhs.otherCenter.y < rhs.otherCenter.y : lhs.otherCenter.x < rhs.otherCenter.x
-            }
-            let count = ordered.count
-            for (index, ref) in ordered.enumerated() {
-                let fraction = CGFloat(index + 1) / CGFloat(count + 1)
-                anchors[anchorKey(ref.edgeID, ref.isSource)] = anchor(on: key.side, of: frame, fraction: fraction)
-            }
-        }
-
-        var attachments: [String: Attachment] = [:]
-        for edge in edges {
-            guard
-                let source = anchors[anchorKey(edge.id, true)],
-                let target = anchors[anchorKey(edge.id, false)]
-            else { continue }
-            attachments[edge.id] = Attachment(source: source, target: target)
-        }
-        return attachments
+    private static func anchor(node: ERDNode, frame: CGRect, column: String?, right: Bool) -> Anchor {
+        let row = node.isCollapsed ? nil : node.columns.firstIndex { $0.name == column }
+        let center = row.map(ERDMetrics.columnCenterY(at:)) ?? ERDMetrics.headerHeight / 2
+        let x = right ? frame.maxX : frame.minX
+        let y = frame.minY + center
+        return Anchor(
+            attach: CGPoint(x: x, y: y),
+            stub: CGPoint(x: x + (right ? clearance : -clearance), y: y),
+            exitsRight: right
+        )
     }
 
-    private static func anchorKey(_ edgeID: String, _ isSource: Bool) -> String {
-        "\(edgeID)#\(isSource ? "s" : "t")"
-    }
-
-    private static func side(from center: CGPoint, toward other: CGPoint) -> Side {
-        let dx = other.x - center.x
-        let dy = other.y - center.y
-        if abs(dx) >= abs(dy) { return dx >= 0 ? .right : .left }
-        return dy >= 0 ? .bottom : .top
-    }
-
-    private static func anchor(on side: Side, of frame: CGRect, fraction: CGFloat) -> Anchor {
-        switch side {
-        case .left:
-            let y = frame.minY + frame.height * fraction
-            return Anchor(attach: CGPoint(x: frame.minX, y: y), stub: CGPoint(x: frame.minX - clearance, y: y))
-        case .right:
-            let y = frame.minY + frame.height * fraction
-            return Anchor(attach: CGPoint(x: frame.maxX, y: y), stub: CGPoint(x: frame.maxX + clearance, y: y))
-        case .top:
-            let x = frame.minX + frame.width * fraction
-            return Anchor(attach: CGPoint(x: x, y: frame.minY), stub: CGPoint(x: x, y: frame.minY - clearance))
-        case .bottom:
-            let x = frame.minX + frame.width * fraction
-            return Anchor(attach: CGPoint(x: x, y: frame.maxY), stub: CGPoint(x: x, y: frame.maxY + clearance))
+    private static func directInterior(_ connection: Attachment) -> [CGPoint] {
+        let source = connection.source
+        let target = connection.target
+        if source.attach == target.attach {
+            let x = source.stub.x + (source.exitsRight ? clearance : -clearance)
+            let y = source.stub.y + clearance
+            return [CGPoint(x: x, y: source.stub.y), CGPoint(x: x, y: y), CGPoint(x: source.stub.x, y: y), source.stub]
         }
+        let x: CGFloat
+        if source.exitsRight == target.exitsRight {
+            x = source.exitsRight ? max(source.stub.x, target.stub.x) : min(source.stub.x, target.stub.x)
+        } else {
+            x = (source.stub.x + target.stub.x) / 2
+        }
+        return [source.stub, CGPoint(x: x, y: source.stub.y), CGPoint(x: x, y: target.stub.y), target.stub]
     }
 
     // MARK: - A* on the coordinate grid

@@ -99,6 +99,21 @@ final class ERDViewModelTests: XCTestCase {
         XCTAssertEqual(vm.visibleNodes.count, 2)
     }
 
+    func testGestureZoomKeepsPointUnderCursorWhenClamped() {
+        let vm = ERDViewModel()
+        vm.offset = CGPoint(x: 20, y: 10)
+        let anchor = CGPoint(x: 120, y: 60)
+
+        vm.zoom(to: 4, around: anchor)
+        XCTAssertEqual(vm.scale, ERDViewModel.maxScale)
+        XCTAssertEqual(vm.offset, CGPoint(x: -130, y: -65))
+
+        vm.zoom(to: 0.5, around: anchor)
+        XCTAssertEqual(vm.scale, 0.5)
+        XCTAssertEqual(vm.offset.x, 70, accuracy: 0.001)
+        XCTAssertEqual(vm.offset.y, 35, accuracy: 0.001)
+    }
+
     func testZoomIsClamped() {
         let vm = ERDViewModel()
         vm.zoom(to: 99)

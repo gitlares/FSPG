@@ -699,18 +699,3 @@ extension FieldEditorKind {
         }
     }
 }
-
-// MARK: - Cell Type Badge (for use in table grid)
-
-/// A small inline badge shown in table cells for complex types.
-struct CellTypeBadge: View {
-    let kind: FieldEditorKind
-
-    var body: some View {
-        if kind != .plain {
-            Image(systemName: kind.badgeIcon)
-                .font(.system(size: 9))
-                .foregroundStyle(kind.badgeColor.opacity(0.7))
-        }
-    }
-}

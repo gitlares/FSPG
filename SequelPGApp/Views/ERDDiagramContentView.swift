@@ -31,17 +31,15 @@ struct ERDDiagramContentView: View {
     }
 }
 
-/// The FK relationship layer: straight connectors between table cards with an
-/// arrowhead at the parent (target) end, a dot at the child (source) end, and a
-/// perpendicular tick marking one-to-one relationships. Shared by the static
-/// content view and the interactive canvas so geometry is identical everywhere.
+/// Connectors with an arrow at the parent end, a dot at the child end and
+/// both multiplicities on the corresponding foreign-key branch.
 struct ERDEdgesCanvas: View {
     let nodes: [ERDNode]
     let edges: [ERDEdge]
     /// Precomputed routes. When nil, routes are computed internally (one-shot —
     /// used by export). An empty dictionary forces cheap direct routing, used
     /// while a node is being dragged.
-    var routes: [String: ERDGeometry.Route]?
+    var routes: [String: [ERDGeometry.Route]]?
     /// Edge currently hovered, drawn on top in the accent color.
     var highlightedEdgeID: String?
 
@@ -51,46 +49,42 @@ struct ERDEdgesCanvas: View {
 
     var body: some View {
         Canvas { context, _ in
-            let frames = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, ERDGeometry.frame(for: $0)) })
-            let resolved = routes ?? ERDRouter.routes(nodeFrames: frames, edges: edges)
-            // Draw the non-highlighted edges first, then the hovered one on top.
+            let resolved = routes.flatMap { $0.isEmpty ? nil : $0 }
+                ?? ERDRouter.routes(nodes: nodes, edges: edges, avoidingObstacles: routes == nil)
             for edge in edges where edge.id != highlightedEdgeID {
-                drawEdge(context: context, edge: edge, frames: frames, resolved: resolved, highlighted: false)
+                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], highlighted: false)
             }
-            if let id = highlightedEdgeID, let edge = edges.first(where: { $0.id == id }) {
-                drawEdge(context: context, edge: edge, frames: frames, resolved: resolved, highlighted: true)
+            if let edge = edges.first(where: { $0.id == highlightedEdgeID }) {
+                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], highlighted: true)
             }
         }
         .frame(width: contentSize.width, height: contentSize.height)
         .allowsHitTesting(false)
     }
 
-    private func drawEdge(
-        context: GraphicsContext,
-        edge: ERDEdge,
-        frames: [String: CGRect],
-        resolved: [String: ERDGeometry.Route],
-        highlighted: Bool
-    ) {
-        guard let source = frames[edge.sourceNodeID], let target = frames[edge.targetNodeID] else { return }
-        let route = resolved[edge.id] ?? ERDGeometry.route(from: source, to: target)
-        guard let from = route.points.first, let to = route.points.last, route.points.count >= 2 else { return }
-
+    private func drawEdge(context: GraphicsContext, edge: ERDEdge, routes: [ERDGeometry.Route], highlighted: Bool) {
         let lineColor = highlighted ? Theme.accent : Theme.line2
+        let markerColor = highlighted ? Theme.accent : Theme.ink2
         let lineWidth: CGFloat = highlighted ? 2.5 : 1.5
-        context.stroke(Path(route.path), with: .color(lineColor), style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))
+        for route in routes {
+            guard let from = route.points.first, let to = route.points.last, route.points.count >= 2 else { continue }
+            context.stroke(Path(route.path), with: .color(lineColor),
+                           style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))
 
-        let childDot = Path(ellipseIn: CGRect(x: from.x - 3, y: from.y - 3, width: 6, height: 6))
-        context.fill(childDot, with: .color(highlighted ? Theme.accent : Theme.blue))
+            let childDot = Path(ellipseIn: CGRect(x: from.x - 3, y: from.y - 3, width: 6, height: 6))
+            context.fill(childDot, with: .color(highlighted ? Theme.accent : Theme.blue))
 
-        // Arrowhead points along the final segment entering the parent.
-        let incoming = route.points[route.points.count - 2]
-        let angle = atan2(to.y - incoming.y, to.x - incoming.x)
-        let markerColor = highlighted ? Theme.accent : Theme.ink3
-        context.fill(arrowhead(at: to, angle: angle, length: 9, spread: .pi / 7), with: .color(markerColor))
+            let incoming = route.points[route.points.count - 2]
+            let angle = atan2(to.y - incoming.y, to.x - incoming.x)
+            context.fill(arrowhead(at: to, angle: angle, length: 9, spread: .pi / 7), with: .color(markerColor))
+        }
 
-        if edge.cardinality == .oneToOne {
-            context.stroke(tick(at: to, angle: angle, back: 11, half: 5), with: .color(markerColor), lineWidth: lineWidth)
+        if let route = routes.first, let label = ERDGeometry.cardinalityLabel(for: edge, route: route) {
+            context.draw(
+                Text(label.text).font(Theme.mono(size: 11, weight: .semibold)).foregroundStyle(markerColor),
+                at: label.position,
+                anchor: label.extendsRight ? .leading : .trailing
+            )
         }
     }
 
@@ -100,15 +94,6 @@ struct ERDEdgesCanvas: View {
         path.addLine(to: CGPoint(x: tip.x - length * cos(angle - spread), y: tip.y - length * sin(angle - spread)))
         path.addLine(to: CGPoint(x: tip.x - length * cos(angle + spread), y: tip.y - length * sin(angle + spread)))
         path.closeSubpath()
-        return path
-    }
-
-    private func tick(at tip: CGPoint, angle: CGFloat, back: CGFloat, half: CGFloat) -> Path {
-        let center = CGPoint(x: tip.x - back * cos(angle), y: tip.y - back * sin(angle))
-        let perpendicular = angle + .pi / 2
-        var path = Path()
-        path.move(to: CGPoint(x: center.x - half * cos(perpendicular), y: center.y - half * sin(perpendicular)))
-        path.addLine(to: CGPoint(x: center.x + half * cos(perpendicular), y: center.y + half * sin(perpendicular)))
         return path
     }
 }

@@ -50,6 +50,7 @@ struct SequelPGApp: App {
                 .environment(editorPreference)
                 .preferredColorScheme(themePreference.colorScheme)
         }
+        .windowToolbarStyle(.unifiedCompact)
         .commands {
             AppCommands(themePreference: themePreference, connectionListVM: connectionListVM)
         }
@@ -135,6 +136,12 @@ struct AppCommands: Commands {
         }
 
         CommandGroup(after: .sidebar) {
+            Button(appVM?.showNavigator == true ? "Hide Sidebar" : "Show Sidebar") {
+                appVM?.showNavigator.toggle()
+            }
+            .keyboardShortcut("s", modifiers: [.command, .option])
+            .disabled(!isConnected)
+
             Divider()
             ForEach(Array(AppViewModel.MainTab.allCases.enumerated()), id: \.element) { index, tab in
                 Button(tab.rawValue) { appVM?.selectedTab = tab }

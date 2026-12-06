@@ -60,6 +60,30 @@ final class CompletionTextViewTests: XCTestCase {
         XCTAssertTrue(tv.consumeAutoCompleteSuppression())
         XCTAssertFalse(tv.consumeAutoCompleteSuppression(), "Suppression must be one-shot")
     }
+
+    func testLineNumbersTrackBlankLinesAndUTF16Offsets() {
+        let scrollView = NSScrollView()
+        let ruler = SQLLineNumberRuler(scrollView: scrollView, orientation: .verticalRuler)
+        let firstLine = "-- 🐈\r\n"
+        let sql = firstLine + "\nSELECT 1;\n"
+        ruler.updateLines(sql, font: .monospacedSystemFont(ofSize: 12, weight: .regular))
+
+        XCTAssertEqual(ruler.lineStarts, [0, firstLine.utf16.count, firstLine.utf16.count + 1, sql.utf16.count])
+    }
+
+    func testSQLKeywordsAndLiteralsStayHighlightedAfterUnicodeEdits() throws {
+        let storage = SQLTextStorage()
+        let edited = "SELECT '🐈';\nSELECT 42;"
+        storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: edited)
+
+        let laterKeyword = (edited as NSString).range(of: "SELECT", options: .backwards).location
+        let keywordColor = storage.attribute(.foregroundColor, at: laterKeyword, effectiveRange: nil) as? NSColor
+        let keywordFont = try XCTUnwrap(storage.attribute(.font, at: laterKeyword, effectiveRange: nil) as? NSFont)
+        let literalColor = storage.attribute(.foregroundColor, at: 8, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(keywordColor, SQLSyntaxColors.keyword)
+        XCTAssertTrue(NSFontManager.shared.traits(of: keywordFont).contains(.boldFontMask))
+        XCTAssertEqual(literalColor, SQLSyntaxColors.string)
+    }
 }
 
 @MainActor

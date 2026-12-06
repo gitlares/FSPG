@@ -66,6 +66,12 @@ final class ERDSVGRendererTests: XCTestCase {
         let svg = ERDSVGRenderer.svg(nodes: nodes, edges: [edge])
         XCTAssertTrue(svg.contains("<path d=\"M"), "Edge should be an orthogonal path")
         XCTAssertTrue(svg.contains("<polygon"), "Arrowhead should be emitted as a polygon")
+        XCTAssertTrue(svg.contains(">0..N → 1</text>"))
+
+        var optionalEdge = edge
+        optionalEdge.isTargetOptional = true
+        let optionalSVG = ERDSVGRenderer.svg(nodes: nodes, edges: [optionalEdge])
+        XCTAssertTrue(optionalSVG.contains(">0..N → 0..1</text>"))
     }
 
     func testDeterministicOutput() {

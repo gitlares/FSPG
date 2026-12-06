@@ -45,7 +45,9 @@ enum A11yID {
     }
 
     enum Workspace {
-        static let modePicker = "workspace.modePicker"
+        static func mode(_ name: String) -> String { "workspace.mode.\(name.lowercased())" }
+        static let sidebar = "workspace.sidebar"
+        static let inspector = "workspace.inspector"
         static let refresh = "workspace.refresh"
         static let databaseMenu = "workspace.databaseMenu"
     }

@@ -13,7 +13,7 @@ struct ERDTableNodeView: View {
         VStack(spacing: 0) {
             header
             if !node.isCollapsed {
-                Rectangle().fill(Theme.line).frame(height: 1)
+                Rectangle().fill(Theme.line).frame(height: ERDMetrics.headerDividerHeight)
                 columnRows
             }
         }

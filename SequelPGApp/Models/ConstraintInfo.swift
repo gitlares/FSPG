@@ -23,6 +23,9 @@ struct ConstraintInfo: Identifiable, Sendable, Equatable, Hashable {
     /// Referenced table+columns for foreign keys, nil otherwise.
     let referencedTable: String?
     let referencedColumns: [String]
+    /// Whether an unconditional unique key prevents multiple rows sharing this FK.
+    let foreignKeyIsUnique: Bool
+    let foreignKeyMatchesFull: Bool
 
     init(
         schema: String,
@@ -32,7 +35,9 @@ struct ConstraintInfo: Identifiable, Sendable, Equatable, Hashable {
         definition: String,
         columns: [String],
         referencedTable: String? = nil,
-        referencedColumns: [String] = []
+        referencedColumns: [String] = [],
+        foreignKeyIsUnique: Bool = false,
+        foreignKeyMatchesFull: Bool = false
     ) {
         self.id = "\(schema).\(table).\(name)"
         self.schema = schema
@@ -43,5 +48,7 @@ struct ConstraintInfo: Identifiable, Sendable, Equatable, Hashable {
         self.columns = columns
         self.referencedTable = referencedTable
         self.referencedColumns = referencedColumns
+        self.foreignKeyIsUnique = foreignKeyIsUnique
+        self.foreignKeyMatchesFull = foreignKeyMatchesFull
     }
 }
