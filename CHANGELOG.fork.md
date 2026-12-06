@@ -2,7 +2,9 @@
 
 Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/SequelPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
-## Unreleased
+## 0.4.0 · Build 35 · 2026-12-06
+
+Local macOS release.
 
 ### Data transfer
 
