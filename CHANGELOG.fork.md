@@ -2,7 +2,7 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
-## 2026-12-07 · MCP dependency inspection and website
+## 0.1.0-beta.3 · Build 46
 
 ### MCP
 
