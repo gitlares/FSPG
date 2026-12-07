@@ -82,6 +82,15 @@ struct AppCommands: Commands {
     private var isConnected: Bool { appVM?.isConnected ?? false }
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            if let url = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt") {
+                Button("PostgreSQL Acknowledgments…") {
+                    if let notices = try? String(contentsOf: url, encoding: .utf8) {
+                        NSApp.orderFrontStandardAboutPanel(options: [.credits: NSAttributedString(string: notices)])
+                    }
+                }
+            }
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Connection Window") {
                 openWindow(id: ConnectionWindowView.windowID)
