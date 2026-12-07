@@ -16,6 +16,7 @@
         <a class="brand" href="./"><img src="assets/fspg.png" width="32" height="32" alt="">FS Postgree</a>
         <nav aria-label="Main">
             <a href="#workspace">Workspace</a>
+            <a href="#query-demo">SQL demo</a>
             <a href="#features">Features</a>
             <a href="#install">Install</a>
         </nav>
@@ -45,14 +46,6 @@
                 <figure id="view-query" class="view">
                     <img src="assets/query.webp" width="1600" height="950" loading="lazy" alt="FSPG in dark mode showing customer names and order counts in the Results pane">
                     <figcaption><strong>Query</strong><span>Write SQL, inspect execution plans and revisit your query history.</span><a class="full-image" href="assets/query.webp" aria-label="Open full-size query screenshot">Full size ↗</a></figcaption>
-                    <details class="query-example">
-                        <summary>Show the SQL behind this result</summary>
-                        <pre><code><b>SELECT</b> c.id, c.name, count(o.id) <b>AS</b> orders
-<b>FROM</b> public.customers <b>AS</b> c
-<b>LEFT JOIN</b> public.orders <b>AS</b> o <b>ON</b> o.customer_id = c.id
-<b>GROUP BY</b> c.id, c.name
-<b>ORDER BY</b> orders <b>DESC</b>, c.name;</code></pre>
-                    </details>
                 </figure>
                 <figure id="view-structure" class="view">
                     <img src="assets/structure.webp" width="1600" height="950" loading="lazy" alt="FSPG Structure view with editable columns above a resizable indexes pane">
@@ -62,6 +55,40 @@
                     <img src="assets/diagram.webp" width="1600" height="950" loading="lazy" alt="FSPG Diagram connecting orders.customer_id to customers.id">
                     <figcaption><strong>Diagram</strong><span>Follow foreign keys to the exact columns and see cardinality and optionality.</span><a class="full-image" href="assets/diagram.webp" aria-label="Open full-size diagram screenshot">Full size ↗</a></figcaption>
                 </figure>
+            </div>
+        </section>
+        <section id="query-demo" class="shell section query-demo" aria-labelledby="query-demo-title">
+            <div class="section-intro">
+                <h2 id="query-demo-title">From SQL to rows.</h2>
+                <p>Group orders by customer and see who ordered most. This example uses the same demo database shown above.</p>
+            </div>
+            <div class="query-workbench">
+                <div class="query-workbench-bar">
+                    <span>customer_orders.sql</span>
+                    <button type="button" class="query-replay" hidden>Replay query <span aria-hidden="true">↻</span></button>
+                </div>
+                <div class="query-workbench-body">
+                    <div class="code-demo">
+                        <pre><code class="query-source"><b>SELECT</b> c.name, count(o.id) <b>AS</b> orders
+<b>FROM</b> customers c
+<b>LEFT JOIN</b> orders o <b>ON</b> o.customer_id = c.id
+<b>GROUP BY</b> c.id
+<b>ORDER BY</b> orders <b>DESC</b>, c.name
+<b>LIMIT</b> 3;</code></pre>
+                        <pre class="query-typing" hidden aria-hidden="true"><code></code><span class="query-caret"></span></pre>
+                    </div>
+                    <div class="demo-results">
+                        <table>
+                            <caption>Results <span>3 rows</span></caption>
+                            <thead><tr><th scope="col">name</th><th scope="col">orders</th></tr></thead>
+                            <tbody>
+                                <tr><td>Aster Labs</td><td>5</td></tr>
+                                <tr><td>Atlas Books</td><td>4</td></tr>
+                                <tr><td>Cedar Studio</td><td>4</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
             </div>
         </section>
         <section id="features" class="shell section">

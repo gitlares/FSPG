@@ -88,5 +88,29 @@ details p { padding-inline: 1.4rem .5rem; }
 }
 
 .full-image { font-size: .82rem; white-space: nowrap; }
-.query-example { border: 0; }
-.query-example pre { margin: 0 0 1rem; }
+.query-workbench { border: 1px solid var(--line); border-radius: .55rem; background: var(--surface); }
+.query-workbench-bar { min-height: 3.3rem; display: flex; align-items: center; justify-content: space-between; gap: .8rem; border-bottom: 1px solid var(--line); padding-inline: 1rem; color: var(--muted); font-size: .88rem; }
+.query-replay { color: var(--ink); background: transparent; font: inherit; border: 1px solid var(--line); border-radius: .3rem; padding: .45rem .7rem; cursor: pointer; }
+.query-replay:hover { color: var(--accent); border-color: var(--accent); }
+.query-workbench-body { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+.code-demo { position: relative; padding: 1rem; min-width: 0; }
+.code-demo pre { margin: 0; padding: .25rem 0; font-size: 1rem; line-height: 1.65; }
+.query-typing { position: absolute; inset: 1rem; }
+.query-caret { display: inline-block; height: 1em; width: 2px; vertical-align: -.14em; background: var(--accent); }
+.demo-results { padding: 1rem; border-left: 1px solid var(--line); }
+.demo-results table { width: 100%; border-collapse: collapse; text-align: left; font-variant-numeric: tabular-nums; }
+.demo-results caption { text-align: left; padding-bottom: .75rem; color: var(--ink); font-weight: 600; }
+.demo-results caption span { color: var(--muted); font-size: .82rem; margin-left: .5rem; font-weight: 400; }
+.demo-results :is(th, td) { padding: .55rem .15rem; border-top: 1px solid var(--line); }
+.demo-results :is(th, td):last-child { text-align: right; }
+.demo-results th { color: var(--muted); font-weight: 500; font-size: .85rem; }
+.is-typing .query-source, .is-typing .demo-results table { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+    .query-caret { animation: blink 650ms step-end 5; }
+    .demo-results table { transition: opacity 160ms ease-out; }
+    @keyframes blink { 50% { opacity: 0; } }
+}
+@media (max-width: 42rem) {
+    .query-workbench-body { grid-template-columns: 1fr; }
+    .demo-results { border-left: 0; border-top: 1px solid var(--line); }
+}
