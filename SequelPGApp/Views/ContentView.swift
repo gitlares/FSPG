@@ -119,13 +119,14 @@ struct ConnectionWindowView: View {
                 })
             }
 
-            compactItem(ToolbarItem(id: "database", placement: .automatic) {
+            compactItem(ToolbarItem(id: "database", placement: .navigation) {
                 Menu {
                     Button("Extensions…") { appVM.showExtensionsSheet = true }
                     Button("Roles & Privileges…") { appVM.showRolesSheet = true }
                     Button("Function Library…") { appVM.showFunctionLibrary = true }
                     Divider()
                     Button("Export Database…") { appVM.showExportSheet = true }
+                    Button("Compare Schemas…") { appVM.showSchemaComparison = true }
                     Button("Clone Database…") { appVM.showCloneDatabaseSheet = true }
                     Button("Import CSV…") { appVM.openCSVImport() }
                         .disabled(!appVM.canImportCSV)
@@ -185,6 +186,9 @@ struct ConnectionWindowView: View {
         }
         .sheet(isPresented: $appVM.showExportSheet) {
             ExportSheet().environment(appVM)
+        }
+        .sheet(isPresented: $appVM.showSchemaComparison) {
+            SchemaComparisonSheet().environment(appVM).environment(connectionListVM)
         }
         .sheet(isPresented: $appVM.showCloneDatabaseSheet) {
             CloneDatabaseSheet().environment(appVM).environment(connectionListVM)

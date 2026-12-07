@@ -20,17 +20,7 @@ struct CloneDatabaseSheet: View {
     @State private var lines: [ProgressLine] = []
     @State private var nextLineID = 0
 
-    private var profiles: [ConnectionProfile] {
-        var saved = connections.profiles
-        if let active = appVM.liveConnection?.profile {
-            if let index = saved.firstIndex(where: { $0.id == active.id }) {
-                saved[index] = active
-            } else {
-                saved.append(active)
-            }
-        }
-        return saved
-    }
+    private var profiles: [ConnectionProfile] { appVM.transferProfiles(connections) }
 
     private var isRunning: Bool { service != nil }
 
@@ -155,23 +145,12 @@ struct CloneDatabaseSheet: View {
         profiles.first { $0.id == id }
     }
 
-    private func connection(_ profile: ConnectionProfile, database: String) -> CloneConnection {
-        var selected = profile
-        selected.database = database
-        if let live = appVM.liveConnection, live.profile.id == profile.id {
-            return CloneConnection(profile: selected, password: live.password, sshPassword: live.sshPassword)
-        }
-        let password = connections.loadPasswordForProfile(profile)
-        let ssh = profile.useSSHTunnel ? connections.loadSSHPasswordForProfile(profile) : nil
-        return CloneConnection(profile: selected, password: password.isEmpty ? nil : password, sshPassword: ssh)
-    }
-
     private func start() {
         guard let source = profile(sourceID), let destination = profile(destinationID), !isRunning else { return }
         newDatabase = newDatabase.trimmingCharacters(in: .whitespacesAndNewlines)
         let request = DatabaseCloneRequest(
-            source: connection(source, database: sourceDatabase),
-            destination: connection(destination, database: maintenanceDatabase),
+            source: appVM.transferConnection(source, database: sourceDatabase, connections: connections),
+            destination: appVM.transferConnection(destination, database: maintenanceDatabase, connections: connections),
             newDatabase: newDatabase,
             preserveAccess: preserveAccess
         )

@@ -92,6 +92,7 @@
 		AA10000000000000000067 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000067; };
 		F8D7AA0401EA4C9E919CE104 /* CSVImport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8D7AA0401EA4C9E919CE103; };
 		AA10000000000000000070 /* DatabaseTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000070; };
+		AA100000000000000000A9 /* SchemaComparison.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB100000000000000000A9; };
 		AA10000000000000000071 /* PGToolchain.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000071; };
 		AA10000000000000000072 /* DatabaseTransferService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000072; };
 		AA10000000000000000073 /* ExportViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000073; };
@@ -100,6 +101,7 @@
 		AA10000000000000000E31 /* EditConnectionSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000E31; };
 		F8D7AA0401EA4C9E919CE106 /* CSVImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8D7AA0401EA4C9E919CE105; };
 		F8D7AA0401EA4C9E919CE108 /* CloneDatabaseSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8D7AA0401EA4C9E919CE107; };
+		F8D7AA0401EA4C9E919CF108 /* SchemaComparisonSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8D7AA0401EA4C9E919CF107; };
 		AA10000000000000000076 /* ImportSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000076; };
 		AA10000000000000000077 /* DatabaseTransferTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000077; };
 		AA10000000000000000E21 /* EditorPreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000E21; };
@@ -263,6 +265,7 @@
 		AB10000000000000000067 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		F8D7AA0401EA4C9E919CE103 /* CSVImport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CSVImport.swift; sourceTree = "<group>"; };
 		AB10000000000000000070 /* DatabaseTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseTransfer.swift; sourceTree = "<group>"; };
+		AB100000000000000000A9 /* SchemaComparison.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchemaComparison.swift; sourceTree = "<group>"; };
 		AB10000000000000000071 /* PGToolchain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PGToolchain.swift; sourceTree = "<group>"; };
 		AB10000000000000000072 /* DatabaseTransferService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseTransferService.swift; sourceTree = "<group>"; };
 		AB10000000000000000073 /* ExportViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportViewModel.swift; sourceTree = "<group>"; };
@@ -271,6 +274,7 @@
 		AB10000000000000000E31 /* EditConnectionSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditConnectionSheet.swift; sourceTree = "<group>"; };
 		F8D7AA0401EA4C9E919CE105 /* CSVImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CSVImportSheet.swift; sourceTree = "<group>"; };
 		F8D7AA0401EA4C9E919CE107 /* CloneDatabaseSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloneDatabaseSheet.swift; sourceTree = "<group>"; };
+		F8D7AA0401EA4C9E919CF107 /* SchemaComparisonSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchemaComparisonSheet.swift; sourceTree = "<group>"; };
 		AB10000000000000000076 /* ImportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportSheet.swift; sourceTree = "<group>"; };
 		AB10000000000000000077 /* DatabaseTransferTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatabaseTransferTests.swift; sourceTree = "<group>"; };
 		AB10000000000000000E21 /* EditorPreferenceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditorPreferenceTests.swift; sourceTree = "<group>"; };
@@ -395,6 +399,7 @@
 				AB10000000000000000051 /* ConstraintInfo.swift */,
 				F8D7AA0401EA4C9E919CE103 /* CSVImport.swift */,
 				AB10000000000000000070 /* DatabaseTransfer.swift */,
+				AB100000000000000000A9 /* SchemaComparison.swift */,
 				AB10000000000000000003 /* DBObject.swift */,
 				AB10000000000000000053 /* ExtensionInfo.swift */,
 				AB1000000000000000005B /* FunctionMetadata.swift */,
@@ -456,6 +461,7 @@
 				AB10000000000000000059 /* FunctionLibrarySheet.swift */,
 				F8D7AA0401EA4C9E919CE105 /* CSVImportSheet.swift */,
 				F8D7AA0401EA4C9E919CE107 /* CloneDatabaseSheet.swift */,
+				F8D7AA0401EA4C9E919CF107 /* SchemaComparisonSheet.swift */,
 				AB10000000000000000076 /* ImportSheet.swift */,
 				AB1000000000000000005C /* FunctionRunSheet.swift */,
 				AB10000000000000000055 /* IndexCreateSheet.swift */,
@@ -797,6 +803,7 @@
 				AA10000000000000000067 /* SettingsView.swift in Sources */,
 				F8D7AA0401EA4C9E919CE104 /* CSVImport.swift in Sources */,
 				AA10000000000000000070 /* DatabaseTransfer.swift in Sources */,
+				AA100000000000000000A9 /* SchemaComparison.swift in Sources */,
 				AA10000000000000000071 /* PGToolchain.swift in Sources */,
 				AA10000000000000000072 /* DatabaseTransferService.swift in Sources */,
 				AA10000000000000000073 /* ExportViewModel.swift in Sources */,
@@ -805,6 +812,7 @@
 				AA10000000000000000075 /* ExportSheet.swift in Sources */,
 				F8D7AA0401EA4C9E919CE106 /* CSVImportSheet.swift in Sources */,
 				F8D7AA0401EA4C9E919CE108 /* CloneDatabaseSheet.swift in Sources */,
+				F8D7AA0401EA4C9E919CF108 /* SchemaComparisonSheet.swift in Sources */,
 				AA10000000000000000076 /* ImportSheet.swift in Sources */,
 				AA10000000000000000078 /* TransferComponents.swift in Sources */,
 				AA10000000000000000E01 /* ERDDiagram.swift in Sources */,
@@ -972,7 +980,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ATSApplicationFontsPath = Fonts;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
@@ -995,7 +1003,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ATSApplicationFontsPath = Fonts;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
@@ -1014,7 +1022,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sequelpg.tests;
@@ -1031,7 +1039,7 @@
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 42;
+				CURRENT_PROJECT_VERSION = 43;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.4.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sequelpg.tests;

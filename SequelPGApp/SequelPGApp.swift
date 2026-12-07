@@ -120,6 +120,8 @@ struct AppCommands: Commands {
             Button("Export Database…") { appVM?.showExportSheet = true }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(!isConnected)
+            Button("Compare Schemas…") { appVM?.showSchemaComparison = true }
+                .disabled(!isConnected)
             Button("Clone Database…") { appVM?.showCloneDatabaseSheet = true }
                 .disabled(!isConnected)
             Button("Import CSV…") { appVM?.openCSVImport() }

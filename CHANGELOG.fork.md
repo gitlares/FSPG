@@ -2,6 +2,13 @@
 
 Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/SequelPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 2026-12-07 · 0.4.0 build 43 · Schema comparison
+
+- Compare tables, columns, indexes and table constraints across two schemas, including schemas on different PostgreSQL servers. Inspect each difference and choose the changes to include in the destination SQL.
+- Review foreign keys affected by a primary or unique key change. The preview identifies missing dependencies, names the destination and orders the selected operations. Applying checks the destination again and runs the migration in one transaction.
+- Verified the macOS confirmation flow on a local PostgreSQL database by changing a primary key from ID to UUID together with its referencing foreign key. Comparing again found no remaining differences.
+- The Database tools menu now sits beside the connection name on the left of the workspace toolbar.
+
 ## 2026-12-07 · 0.4.0 build 42 · Structure grid and inline editing
 
 - Structure now shares the AppKit table and system font used for data results. The separate Structure implementation could leave a row unselected or take focus away when a double-click should open an editor. Sharing the table gives selection and editing one event path to maintain. Double-click an editable cell, press Return to save, or Escape to cancel.

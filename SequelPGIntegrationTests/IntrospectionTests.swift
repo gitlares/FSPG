@@ -7,6 +7,96 @@ import XCTest
 final class IntrospectionTests: IntegrationTestCase {
     private func names(_ objects: [DBObject]) -> Set<String> { Set(objects.map(\.name)) }
 
+    func testCompareAndApplyAcrossServers() async throws {
+        let source = try await connect(.pg18), dest = try await connect(.pg16)
+        let a = try await makeScratchSchema(on: source), b = try await makeScratchSchema(on: dest)
+        try await source.exec("CREATE TABLE \(a).parent (id integer PRIMARY KEY)")
+        try await source.exec("CREATE TABLE \(a).child (pid integer REFERENCES \(a).parent, \"a'b\" text DEFAULT 'ready')")
+        try await source.exec("CREATE INDEX lookup ON \(a).child (lower(\"a'b\")) WHERE pid IS NOT NULL")
+        try await dest.exec("CREATE TABLE \(b).child (pid smallint)")
+        let origin = try await source.comparisonSnapshot(schema: a)
+        let before = try await dest.comparisonSnapshot(schema: b)
+        let changes = SchemaDifference.compare(source: origin, destination: before, schema: b)
+        XCTAssertFalse(changes.isEmpty)
+        XCTAssertTrue(changes.allSatisfy { !$0.statements.isEmpty })
+        let previewed = try await dest.comparisonSnapshot(schema: b)
+        XCTAssertEqual(before, previewed)
+        try await dest.applySchemaChanges(changes, schema: b, expected: before)
+        let after = try await dest.comparisonSnapshot(schema: b)
+        XCTAssertTrue(SchemaDifference.compare(source: origin, destination: after, schema: b).isEmpty)
+    }
+
+    func testChangedKeysPreviewAndApplyTogether() async throws {
+        let client = try await connect()
+        let a = try await makeScratchSchema(on: client), b = try await makeScratchSchema(on: client)
+        for (schema, key) in [(a, "uuid"), (b, "id")] {
+            try await client.exec("CREATE TABLE \(schema).parent (id integer NOT NULL, uuid integer NOT NULL, CONSTRAINT pk PRIMARY KEY (\(key)))")
+            try await client.exec("CREATE TABLE \(schema).child (ref integer CONSTRAINT fk REFERENCES \(schema).parent(\(key)))")
+        }
+        let source = try await client.comparisonSnapshot(schema: a)
+        let before = try await client.comparisonSnapshot(schema: b)
+        let changes = SchemaDifference.compare(source: source, destination: before, schema: b)
+        let primary = try XCTUnwrap(changes.first { $0.id.name == "pk" })
+        XCTAssertEqual(primary.destinationKey?.columns, ["id"])
+        XCTAssertEqual(primary.sourceKey?.columns, ["uuid"])
+        XCTAssertEqual(primary.sourceKey?.references.first?.table, "child")
+        XCTAssertEqual(primary.destinationKey?.references.first?.columns, ["ref"])
+        let fk = try XCTUnwrap(changes.first { $0.id.name == "fk" })
+        XCTAssertEqual(primary.related, [fk.id])
+        XCTAssertFalse(primary.canApply(with: [primary.id]))
+        let included = primary.related.union([primary.id])
+        XCTAssertTrue(primary.canApply(with: included))
+        let sql = SchemaDifference.migrationSQL(for: changes.filter { included.contains($0.id) })
+        XCTAssertEqual(sql.count, 4)
+        XCTAssertTrue(sql.first?.contains("DROP CONSTRAINT \"fk\" RESTRICT") == true)
+        await assertThrowsAsync { try await client.applySchemaChanges([primary], schema: b, expected: before) }
+        let afterFailure = try await client.comparisonSnapshot(schema: b)
+        XCTAssertEqual(afterFailure, before)
+        try await client.applySchemaChanges(changes, schema: b, expected: before)
+        let after = try await client.comparisonSnapshot(schema: b)
+        XCTAssertEqual(after, source)
+    }
+
+    func testKeyReferencesDistinguishIndexesAndExternalSchemas() async throws {
+        let client = try await connect()
+        let src = try await makeScratchSchema(on: client), dst = try await makeScratchSchema(on: client)
+        let external = try await makeScratchSchema(on: client)
+        for schema in [src, dst] {
+            try await client.exec("CREATE TABLE \(schema).parent (a int, b int, x int UNIQUE, CONSTRAINT pair UNIQUE (a,b))")
+            try await client.exec("CREATE TABLE \(schema).other (v int REFERENCES \(schema).parent(x))")
+        }
+        try await client.exec("ALTER TABLE \(src).parent DROP CONSTRAINT pair, ADD CONSTRAINT pair UNIQUE (b,a)")
+        try await client.exec("CREATE TABLE \(external).child (f int,g int, CONSTRAINT same_name FOREIGN KEY(f,g) REFERENCES \(dst).parent(a,b))")
+        let a = try await client.comparisonSnapshot(schema: src), b = try await client.comparisonSnapshot(schema: dst)
+        let changes = SchemaDifference.compare(source: a, destination: b, schema: dst)
+        let key = try XCTUnwrap(changes.first { $0.id.name == "pair" })
+        XCTAssertEqual(key.destinationKey?.references.count, 1)
+        XCTAssertEqual(key.manualReferences.first?.externalSchema, external)
+        XCTAssertEqual(key.manualReferences.first?.columns, ["f", "g"])
+        XCTAssertEqual(key.sourceKey?.columns, ["b", "a"])
+        XCTAssertTrue(key.related.isEmpty)
+        XCTAssertFalse(key.canApply(with: [key.id]))
+    }
+
+    func testSchemaApplyRejectsDriftAndRollsBack() async throws {
+        let client = try await connect()
+        let a = try await makeScratchSchema(on: client), b = try await makeScratchSchema(on: client)
+        try await client.exec("CREATE TABLE \(a).items (id integer, first_added text, required integer NOT NULL)")
+        try await client.exec("CREATE TABLE \(b).items (id integer)")
+        try await client.exec("INSERT INTO \(b).items VALUES (1)")
+        let origin = try await client.comparisonSnapshot(schema: a)
+        let before = try await client.comparisonSnapshot(schema: b)
+        let plan = SchemaDifference.compare(source: origin, destination: before, schema: b)
+        XCTAssertEqual(plan.count, 2)
+        await assertThrowsAsync { try await client.applySchemaChanges(plan, schema: b, expected: before) }
+        let afterFailure = try await client.comparisonSnapshot(schema: b)
+        XCTAssertEqual(before, afterFailure)
+        try await client.exec("ALTER TABLE \(b).items ADD COLUMN concurrent text")
+        await assertThrowsAsync { try await client.applySchemaChanges([plan[0]], schema: b, expected: before) }
+        let final = try await client.comparisonSnapshot(schema: b)
+        XCTAssertEqual(final["items"]?.columns.map(\.name), ["id", "concurrent"])
+    }
+
     func testEditTriggerIsAtomicAndPreservesFiringMode() async throws {
         let client = try await connect()
         let schema = try await makeScratchSchema(on: client)

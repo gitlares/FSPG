@@ -60,6 +60,7 @@ Or use **Cmd+U** in Xcode.
 - [x] Multi-database browsing (expand any database to see its schemas)
 - [x] Native window tabs (⌘T) and windows (⌘N) for multiple connections
 - [x] Connections toolbar menu and File menu to open saved connections in new tabs and edit the live connection
+- [x] Cross-server schema comparison with a SQL preview and transactional apply
 - [x] Structure tab with column, index, constraint, trigger, and partition sections
 - [x] Content tab with pagination (50 / 100 / 200 rows)
 - [x] Double-click cell editing through a type-aware editor sheet, saved immediately
@@ -88,6 +89,14 @@ Or use **Cmd+U** in Xcode.
 - [x] Structure / Content / Definition / Query / Diagram mode switcher in the toolbar (⌘1–⌘5)
 - [x] Light and Dark appearance with system colors and the user's accent color
 - [x] MCP server for AI assistants (Claude Code, Claude Desktop, Cursor): schema browsing and read-only queries on the connections you share
+
+## Comparing schemas
+
+Choose **File → Compare Schemas…** in a connected window. Pick a connection, database and schema for each side. The connections can point to different servers. Use the list button next to a schema name to browse that database.
+
+Click a difference to inspect the destination definition and the proposed source definition. Select its checkbox to include it in the migration. For primary and unique keys, the detail shows which foreign keys reference them. Use the dependency button to include related changes.
+
+Review the destination and SQL above **Apply Selected…**. The preview flags missing dependencies and references that require manual work. Confirm to run the selected changes in one transaction. If a selected destination table has changed since the comparison, compare again. After applying, run **Compare** to check the result.
 
 ## Cloning a database
 
@@ -182,7 +191,7 @@ SwiftFormat is used for consistent formatting. See [CONTRIBUTING.md](CONTRIBUTIN
 - CSV import targets existing tables.
 - Roles & Privileges lists roles and memberships and supports granting and revoking object privileges. Creating roles and editing role attributes or memberships still require SQL.
 - Editing trigger definitions requires PostgreSQL 14 or later. Constraint triggers and inherited partition triggers are read-only in the editor.
-- Schema comparison (schema diff) is not available. Database cloning creates a new destination database.
+- Schema comparison covers tables, column definitions, indexes and table constraints. Views, routines, triggers, privileges, sequence settings and physical storage options are outside its scope.
 
 ## Troubleshooting
 
