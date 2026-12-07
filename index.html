@@ -91,197 +91,110 @@
                 </div>
             </div>
         </section>
-        <section id="features" class="shell section">
+        <section id="features" class="shell section" aria-labelledby="features-title">
             <div class="section-intro">
-                <h2>From local development<br>to staging.</h2>
-                <p>Inspect what changed, review the SQL and move data with workflows built for PostgreSQL.</p>
+                <h2 id="features-title">The PostgreSQL toolkit.</h2>
+                <p>Review what will change, see how your tables connect and move data between environments.</p>
             </div>
-            <div class="workflows">
-                <article>
-                    <h3>Compare schemas</h3>
-                    <p>Choose schemas on the same server or across servers. Inspect differences in tables, columns, indexes and constraints. Include dependent foreign keys and review the ordered SQL before applying it in one transaction.</p>
-                    <pre aria-label="Example migration SQL"><code><b>ALTER TABLE</b> staging.orders
+            <div class="feature-grid">
+                <article class="feature feature-compare">
+                    <h3>Review schema changes before applying them.</h3>
+                    <figure class="feature-example">
+                        <figcaption>Migration preview <span>development → staging</span></figcaption>
+                        <dl class="example-rows">
+                            <div><dt><code>orders.reference</code></dt><dd>+ Column</dd></div>
+                            <div><dt><code>orders_reference_idx</code></dt><dd>+ Index</dd></div>
+                        </dl>
+                        <pre><code><b>ALTER TABLE</b> staging.orders
   <b>ADD COLUMN</b> reference text;</code></pre>
+                    </figure>
+                    <p>Compare tables, columns, indexes and constraints across servers. Include dependent foreign keys, review the ordered SQL and apply selected changes in a transaction.</p>
                 </article>
-                <article id="move-data">
-                    <h3>Import or update from CSV</h3>
-                    <p>Match file headers to table columns, choose the key for matching existing rows, and review the mapping. Transactions are on by default so errors can roll back the operation.</p>
-                    <p class="example"><kbd>CSV headers</kbd><span aria-hidden="true">→</span><kbd>Column mapping</kbd><span aria-hidden="true">→</span><kbd>Insert / update</kbd></p>
+                <article class="feature feature-csv">
+                    <h3>Update a table from CSV.</h3>
+                    <figure class="feature-example">
+                        <figcaption>Column mapping <span>Update</span></figcaption>
+                        <dl class="example-rows">
+                            <div><dt><code>external_id → id</code></dt><dd>Match key</dd></div>
+                            <div><dt><code>name → name</code></dt><dd>Update</dd></div>
+                            <div><dt><code>notes</code></dt><dd>Skip</dd></div>
+                        </dl>
+                    </figure>
+                    <p>Insert rows or match existing records by key. Review the column mapping and roll back on errors with transactions enabled by default.</p>
                 </article>
-                <article>
-                    <h3>Clone a database</h3>
-                    <p>Copy schema and data to a new database on the same or another server. Follow export and restore progress. Bundled PostgreSQL clients cover versions 15–19.</p>
-                    <p class="example"><kbd>Source</kbd><span aria-hidden="true">→</span><kbd>pg_dump</kbd><span aria-hidden="true">→</span><kbd>psql</kbd><span aria-hidden="true">→</span><kbd>Destination</kbd></p>
+                <article class="feature feature-transfer">
+                    <h3>Move data between servers.</h3>
+                    <figure class="feature-example">
+                        <figcaption>Transfer tools</figcaption>
+                        <dl class="example-rows">
+                            <div><dt>Query results</dt><dd>CSV / JSON</dd></div>
+                            <div><dt>Dump a database</dt><dd><code>pg_dump</code></dd></div>
+                            <div><dt>Restore a SQL file</dt><dd><code>psql</code></dd></div>
+                        </dl>
+                    </figure>
+                    <p>Clone schema and data into a new database and follow the live log. The app selects compatible bundled clients for PostgreSQL 15–19.</p>
+                </article>
+                <article class="feature feature-diagram">
+                    <h3>Follow the foreign key, field to field.</h3>
+                    <figure class="feature-example diagram-example">
+                        <figcaption>Relationship example <span>One to many</span></figcaption>
+                        <div class="relation">
+                            <div><strong>customers</strong><code>id</code></div>
+                            <span aria-label="referenced by">→</span>
+                            <div><strong>orders</strong><code>customer_id</code></div>
+                        </div>
+                    </figure>
+                    <p>See cardinality, optional links and composite keys. Zoom with your trackpad, save layouts and export diagrams as PNG, PDF or SVG.</p>
+                    <a class="feature-link" href="#view-diagram">See the Diagram view ↗</a>
+                </article>
+                <article class="feature feature-data">
+                    <h3>Browse rows at the speed of the grid.</h3>
+                    <figure class="feature-example">
+                        <figcaption>Content filter <span>Preview SQL</span></figcaption>
+                        <pre><code><b>WHERE</b> name <b>ILIKE</b> 'Atlas%'
+  <b>AND</b> id <b>BETWEEN</b> 1 <b>AND</b> 200</code></pre>
+                    </figure>
+                    <p>See the first page while the count runs in the background. Combine conditions, inspect row values and double-click to edit text, JSON, arrays or booleans. Tabs keep their filters and sort order.</p>
+                    <a class="feature-link" href="#view-content">See the Content view ↗</a>
+                </article>
+                <article class="feature feature-structure">
+                    <h3>Work directly with PostgreSQL objects.</h3>
+                    <ul class="object-list" aria-label="PostgreSQL objects and tools">
+                        <li>Tables</li><li>Views</li><li>Materialized views</li><li>Functions</li>
+                        <li>Procedures</li><li>Types &amp; domains</li><li>Sequences</li><li>Indexes</li>
+                        <li>Constraints</li><li>Triggers</li><li>Partitions</li><li>Roles &amp; grants</li>
+                        <li>Extensions</li><li>Schemas</li><li>Operators &amp; casts</li>
+                    </ul>
+                    <p>Find built-in and custom types, edit columns inline and inspect object definitions. Manage triggers, routines and privileges in the same workspace.</p>
+                    <a class="feature-link" href="#view-structure">See the Structure view ↗</a>
+                </article>
+                <article class="feature feature-sql">
+                    <h3>Write SQL and understand its cost.</h3>
+                    <figure class="feature-example">
+                        <figcaption>Query editor <span>⌘↵ to run</span></figcaption>
+                        <pre><code><b>EXPLAIN</b>
+<b>SELECT</b> customer_id, count(*)
+<b>FROM</b> orders
+<b>GROUP BY</b> customer_id;</code></pre>
+                    </figure>
+                    <p>Use schema-aware completion, syntax highlighting and formatting. Inspect plans with EXPLAIN or EXPLAIN ANALYZE, then reopen statements from query history.</p>
+                    <a class="feature-link" href="#query-demo">Play the SQL demo ↗</a>
+                </article>
+                <article class="feature feature-access">
+                    <h3>Connect on your terms.</h3>
+                    <figure class="feature-example">
+                        <figcaption>Connection options</figcaption>
+                        <dl class="example-rows">
+                            <div><dt>Credentials</dt><dd>macOS Keychain</dd></div>
+                            <div><dt>SSH tunnel</dt><dd>Key or password</dd></div>
+                            <div><dt>TLS verification</dt><dd>Verify Full</dd></div>
+                            <div><dt>Assistant access</dt><dd>Read-only MCP</dd></div>
+                        </dl>
+                    </figure>
+                    <p>Test and switch saved connections in native tabs and windows. Share only the connections you choose with approved MCP clients, using the privileges of the shared role.</p>
                 </article>
             </div>
-        </section>
-        <section class="shell section toolkit">
-            <div class="section-intro">
-                <h2>The everyday toolkit.</h2>
-                <p>Connections, SQL, data editing and PostgreSQL administration in the same workspace.</p>
-            </div>
-                <details>
-                        <summary>Migration SQL</summary>
-                        <pre><code><b>ALTER TABLE</b> public.orders
-  <b>ADD COLUMN</b> reference text;</code></pre>
-                    </details>
-                    <div class="target">
-                        Destination <strong>staging / public</strong>
-                    </div>
-                </figure>
-            </section>
-            <section class="fork">
-                <div class="wrap">
-                    <h2>What the fork adds</h2>
-                    <dl class="ledger">
-                        <dt>Compare schemas</dt>
-                        <dd>
-                            Compare columns, tables, indexes and constraints
-                            across servers. Inspect referencing foreign keys,
-                            include related changes and review the ordered SQL.
-                            Apply in one transaction, with a fresh check on the
-                            destination.
-                        </dd>
-                        <dt>Clone a database</dt>
-                        <dd>
-                            Copy schema and data into a new database on the same
-                            or another server. Follow the live log through
-                            export and restore. The self-contained build checks
-                            server versions and selects compatible PostgreSQL
-                            15–19 client tools.
-                        </dd>
-                        <dt>Import or update from CSV</dt>
-                        <dd>
-                            Match headers to columns, adjust mappings and skip
-                            fields. Insert new rows or update by selected match
-                            columns. Transactions are on by default. Unmatched
-                            rows are reported and ambiguous matches are
-                            rejected.
-                        </dd>
-                        <dt>Trace relationships</dt>
-                        <dd>
-                            Follow a connector from column to column, including
-                            composite foreign keys. The diagram distinguishes
-                            one-to-one, one-to-many and optional relationships.
-                            Pinch to zoom around the pointer.
-                        </dd>
-                        <dt>Edit PostgreSQL objects</dt>
-                        <dd>
-                            Choose built-in or user-defined types with search.
-                            Edit length, precision and scale inline. Change
-                            trigger timing, events, conditions and function
-                            calls, or edit a routine by signature and save with
-                            ⌘S.
-                        </dd>
-                        <dt>Browse larger tables</dt>
-                        <dd>
-                            See the first page while the row count runs in the
-                            background. Native grid cells are reused, JSON
-                            previews are formatted off the main thread and
-                            inactive tabs retain their filters and sort order.
-                        </dd>
-                    </dl>
-                    <a
-                        href="https://github.com/gitlares/FSPG/blob/main/CHANGELOG.fork.md"
-                        >Read the fork changelog and performance measurements
-                        ↗</a
-                    >
-                </div>
-            </section>
-            <section id="features" class="wrap catalog">
-                <h2>The workspace</h2>
-                <p>
-                    Five views share one toolbar: Structure, Content,
-                    Definition, Query and Diagram. Switch with ⌘1–⌘5. Open a
-                    section below for the tools in each workflow.
-                </p>
-                <details>
-                    <summary>Connections &amp; navigation</summary>
-                    <p>
-                        Create, edit, test and switch saved connections. Open
-                        several databases in one navigator or use native Mac
-                        tabs and windows. Filter 17 object categories, check
-                        connection status and refresh the schema tree
-                        independently of the current table.
-                    </p>
-                    <p>
-                        Passwords live in Keychain. Connect over SSH with a key
-                        or password and choose from five SSL modes, including
-                        Verify-CA and Verify-Full.
-                    </p>
-                </details>
-                <details>
-                    <summary>Table data, filters &amp; inspector</summary>
-                    <p>
-                        Page through 50, 100 or 200 rows. Sort, select multiple
-                        rows, insert with type and default hints, or delete with
-                        a cascade prompt when foreign keys intervene.
-                        Double-click to edit values, including JSON, arrays and
-                        booleans.
-                    </p>
-                    <p>
-                        Combine column filters with ILIKE, IN or BETWEEN and
-                        preview the SQL. Inspect object details and row values
-                        in a resizable panel that remembers its width. The
-                        toolbar stays fixed as panels open and close, with
-                        Liquid Glass on supported Macs.
-                    </p>
-                </details>
-                <details>
-                    <summary>
-                        Structure, definitions &amp; administration
-                    </summary>
-                    <p>
-                        Inspect columns, indexes, constraints, triggers and
-                        partitions in resizable panes. Add, rename or drop
-                        columns, change types, edit defaults and nullability,
-                        create indexes or rename them inline. Inspect DDL for
-                        views, functions and other objects.
-                    </p>
-                    <p>
-                        Create databases, schemas, tables, views, functions,
-                        sequences, types and domains from the navigator, or drop
-                        objects from their context menu. Inspect roles and
-                        memberships, grant or revoke object privileges, manage
-                        extensions, and enable, disable or drop triggers.
-                    </p>
-                </details>
-                <details>
-                    <summary>SQL editor, query plans &amp; history</summary>
-                    <p>
-                        Write SQL with line numbers, syntax highlighting,
-                        schema-aware completion, native Find, formatting and a
-                        configurable font. Browse the SQL Function Library. Run,
-                        stop, EXPLAIN or EXPLAIN ANALYZE a query and inspect its
-                        results, messages and execution time.
-                    </p>
-                    <p>
-                        Review both user and system statements in query history.
-                        Query execution has a configurable timeout and a result
-                        row cap.
-                    </p>
-                </details>
-                <details>
-                    <summary>Diagrams, import &amp; export</summary>
-                    <p>
-                        Arrange schema tables, restore saved layouts, or export
-                        a diagram as PNG, PDF or SVG. Export grid results
-                        incrementally as CSV or JSON, export a database dump, or
-                        import a SQL file. For CSV row updates and cross-server
-                        clones, see Move data below.
-                    </p>
-                </details>
-                <details>
-                    <summary>AI assistants through MCP</summary>
-                    <p>
-                        Choose which connections to share with Claude Code,
-                        Claude Desktop, Cursor or another MCP client. Approve
-                        clients individually, browse schema metadata and run
-                        read-only queries using the privileges of the shared
-                        role. Revoke access in Settings.
-                    </p>
-                </details>
-
+            <p class="feature-notes"><a href="https://github.com/gitlares/FSPG/blob/main/CHANGELOG.fork.md">Changelog and performance measurements ↗</a></p>
         </section>
         <section id="install" class="shell section install">
             <div>
