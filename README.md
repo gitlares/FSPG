@@ -82,9 +82,11 @@ Or use **Cmd+U** in Xcode.
 - [x] Multi-database browsing (expand any database to see its schemas)
 - [x] Native window tabs (⌘T) and windows (⌘N) for multiple connections
 - [x] Connections toolbar menu and File menu to open saved connections in new tabs and edit the live connection
-- [x] Cross-server schema comparison with a SQL preview and transactional apply
+- [x] Cross-server schema comparison with foreign-key dependency selection, SQL preview and transactional apply
+- [x] [Clone a database](#cloning-a-database) to a new database locally or across servers, with a live log and bundled PostgreSQL 15–19 client tools
+- [x] [Import or update from CSV](#importing-csv) with column mapping, match keys and a transaction enabled by default
 - [x] Structure tab with column, index, constraint, trigger, and partition sections
-- [x] Content tab with pagination (50 / 100 / 200 rows)
+- [x] Content tab with pagination (50 / 100 / 200 rows), a persistent first filter, and a background row count
 - [x] Double-click cell editing through a type-aware editor sheet, saved immediately
 - [x] Insert (form with per-column type/default hints) and delete records (with cascade-delete prompt for FK violations)
 - [x] Schema editing (add/drop/rename columns, change types, toggle nullable — double-click to edit)
@@ -108,9 +110,19 @@ Or use **Cmd+U** in Xcode.
 - [x] Type-aware field editor (JSON, array, boolean, long text) in Inspector
 - [x] Connection status indicators
 - [x] Database and Query menus with shortcuts (Refresh ⌘R, Disconnect ⇧⌘W, Run ⌘↩, Stop ⌘., Explain ⌥⌘E, Beautify ⇧⌘F)
-- [x] Structure / Content / Definition / Query / Diagram mode switcher in the toolbar (⌘1–⌘5)
+- [x] Structure / Content / Definition / Query / Diagram mode switcher in the fixed workspace toolbar (⌘1–⌘5)
+- [x] [Relationship diagram](#diagramming-a-schema) with column-level connectors, composite keys, one-to-one and one-to-many cardinality, and optional links
+- [x] Pointer-centered diagram zoom, saved layouts and PNG, PDF or SVG export
+- [x] Resizable sidebar and inspector with remembered inspector width
+- [x] Signed beta updates with Sparkle and an opt-out for automatic checks
 - [x] Light and Dark appearance with system colors and the user's accent color
 - [x] MCP server for AI assistants (Claude Code, Claude Desktop, Cursor): schema browsing and read-only queries on the connections you share
+
+## Diagramming a schema
+
+Open the **Diagram** view (⌘5) and choose a schema. Foreign-key connectors run between the referencing and referenced columns. Composite keys show each column pair. The diagram shows one-to-one and one-to-many relationships, including optional links, and recognizes foreign keys backed by an unconditional unique key.
+
+Arrange tables manually or use Auto Layout. Pinch with a trackpad or use Command-scroll to zoom around the pointer. Layouts are saved per schema, and the diagram can be exported as PNG, PDF or SVG.
 
 ## Comparing schemas
 

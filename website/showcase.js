@@ -86,3 +86,34 @@ if (motion.matches && "IntersectionObserver" in window) {
     }, { threshold: 0.55 });
     observer.observe(demo);
 }
+
+const diagram = document.querySelector(".diagram-example");
+const trace = diagram.querySelector("#relation-trace");
+const traceVisibility = diagram.querySelector("#relation-visibility");
+const replayTrace = diagram.querySelector(".diagram-replay");
+
+if (typeof trace.beginElement === "function") {
+    function playTrace() {
+        if (!motion.matches) return;
+        trace.beginElement();
+        traceVisibility.beginElement();
+    }
+
+    replayTrace.hidden = !motion.matches;
+    replayTrace.addEventListener("click", playTrace);
+    motion.addEventListener("change", () => {
+        replayTrace.hidden = !motion.matches;
+        if (!motion.matches) {
+            trace.endElement();
+            traceVisibility.endElement();
+        }
+    });
+    if (motion.matches && "IntersectionObserver" in window) {
+        const observer = new IntersectionObserver(entries => {
+            if (!entries.some(entry => entry.isIntersecting)) return;
+            observer.disconnect();
+            playTrace();
+        }, { threshold: 0.65 });
+        observer.observe(diagram);
+    }
+}

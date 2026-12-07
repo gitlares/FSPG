@@ -59,7 +59,7 @@
         </section>
         <section id="query-demo" class="shell section query-demo" aria-labelledby="query-demo-title">
             <div class="section-intro">
-                <h2 id="query-demo-title">From SQL to rows.</h2>
+                <h2 id="query-demo-title">From SQL to <em class="accent-word">rows.</em></h2>
                 <p>Group orders by customer and see who ordered most. This example uses the same demo database shown above.</p>
             </div>
             <div class="query-workbench">
@@ -93,12 +93,59 @@
         </section>
         <section id="features" class="shell section" aria-labelledby="features-title">
             <div class="section-intro">
-                <h2 id="features-title">The PostgreSQL toolkit.</h2>
+                <h2 id="features-title">The PostgreSQL <em class="accent-word">toolkit.</em></h2>
                 <p>Review what will change, see how your tables connect and move data between environments.</p>
             </div>
             <div class="feature-grid">
+                <article class="feature feature-diagram" id="relationships">
+                    <div class="diagram-copy">
+                        <h3>Follow the foreign key, <em class="accent-word">field to field.</em></h3>
+                        <p>Trace <code>orders.customer_id</code> back to <code>customers.id</code>. FSPG draws the relationship between the exact columns, including each pair in a composite key.</p>
+                        <p>See one-to-one, one-to-many and optional links. In a many-to-many relationship, follow both foreign keys from the junction table.</p>
+                        <a class="feature-link" href="#view-diagram">See the actual Diagram view ↗</a>
+                    </div>
+                    <figure class="feature-example diagram-example">
+                        <figcaption>Foreign-key example <button type="button" class="query-replay diagram-replay" hidden>Trace relationship</button></figcaption>
+                        <svg class="relation-demo" viewBox="0 0 470 200" role="img" aria-label="Orders reference customers" aria-describedby="relationship-description">
+                            <desc id="relationship-description">A connector runs from the nullable foreign key orders.customer_id to the primary key customers.id. A customer can have many orders.</desc>
+                            <defs>
+                                <marker id="relation-arrow" viewBox="0 0 10 9" markerWidth="10" markerHeight="9" markerUnits="userSpaceOnUse" refX="10" refY="4.5" orient="auto">
+                                    <path d="M10 4.5 L1 0 L1 9 Z" fill="currentColor"/>
+                                </marker>
+                            </defs>
+                            <rect class="relation-box" x="8" y="19" width="166" height="124" rx="8"/>
+                            <rect class="relation-box" x="301" y="56" width="161" height="124" rx="8"/>
+                            <path class="relation-rule" d="M8 57 H174 M301 94 H462"/>
+                            <rect class="relation-field" x="15" y="93" width="152" height="32" rx="4"/>
+                            <rect class="relation-field" x="308" y="99" width="147" height="32" rx="4"/>
+                            <g class="relation-title">
+                                <text x="22" y="43">orders</text>
+                                <text x="315" y="80">customers</text>
+                            </g>
+                            <g class="relation-column">
+                                <text x="22" y="79">id</text>
+                                <text x="315" y="155">name</text>
+                                <text x="22" y="113">customer_id</text>
+                                <text x="315" y="119">id</text>
+                            </g>
+                            <g class="relation-key">
+                                <text x="141" y="113">FK</text>
+                                <text x="429" y="119">PK</text>
+                            </g>
+                            <path id="relation-path" class="relation-path" d="M174 109 H221 C235 109 236 115 253 115 H301" marker-end="url(#relation-arrow)" />
+                            <circle class="relation-endpoint" cx="174" cy="109" r="3.5"/>
+                            <text class="relation-multiplicity" x="182" y="96">0..N → 0..1</text>
+                            <ellipse class="relation-dot" rx="8" ry="2.8" opacity="0" aria-hidden="true">
+                                <animateMotion id="relation-trace" dur="1.45s" begin="indefinite" rotate="auto"><mpath href="#relation-path"/></animateMotion>
+                                <animate id="relation-visibility" attributeName="opacity" values="0;1;1;0" keyTimes="0;.08;.87;1" dur="1.45s" begin="indefinite"/>
+                            </ellipse>
+                        </svg>
+                        <div class="diagram-legend"><span>Optional customer · One-to-many</span><span>PNG, PDF &amp; SVG export</span></div>
+                    </figure>
+                </article>
+
                 <article class="feature feature-compare">
-                    <h3>Review schema changes before applying them.</h3>
+                    <h3>Review schema changes <em class="accent-word">before applying them.</em></h3>
                     <figure class="feature-example">
                         <figcaption>Migration preview <span>development → staging</span></figcaption>
                         <dl class="example-rows">
@@ -122,7 +169,7 @@
                     </figure>
                     <p>Insert rows or match existing records by key. Review the column mapping and roll back on errors with transactions enabled by default.</p>
                 </article>
-                <article class="feature feature-transfer">
+                <article class="feature">
                     <h3>Move data between servers.</h3>
                     <figure class="feature-example">
                         <figcaption>Transfer tools</figcaption>
@@ -134,21 +181,8 @@
                     </figure>
                     <p>Clone schema and data into a new database and follow the live log. The app selects compatible bundled clients for PostgreSQL 15–19.</p>
                 </article>
-                <article class="feature feature-diagram">
-                    <h3>Follow the foreign key, field to field.</h3>
-                    <figure class="feature-example diagram-example">
-                        <figcaption>Relationship example <span>One to many</span></figcaption>
-                        <div class="relation">
-                            <div><strong>customers</strong><code>id</code></div>
-                            <span aria-label="referenced by">→</span>
-                            <div><strong>orders</strong><code>customer_id</code></div>
-                        </div>
-                    </figure>
-                    <p>See cardinality, optional links and composite keys. Zoom with your trackpad, save layouts and export diagrams as PNG, PDF or SVG.</p>
-                    <a class="feature-link" href="#view-diagram">See the Diagram view ↗</a>
-                </article>
                 <article class="feature feature-data">
-                    <h3>Browse rows at the speed of the grid.</h3>
+                    <h3>Browse and edit table data.</h3>
                     <figure class="feature-example">
                         <figcaption>Content filter <span>Preview SQL</span></figcaption>
                         <pre><code><b>WHERE</b> name <b>ILIKE</b> 'Atlas%'
@@ -169,7 +203,7 @@
                     <a class="feature-link" href="#view-structure">See the Structure view ↗</a>
                 </article>
                 <article class="feature feature-sql">
-                    <h3>Write SQL and understand its cost.</h3>
+                    <h3>Write SQL and <em class="accent-word">understand its cost.</em></h3>
                     <figure class="feature-example">
                         <figcaption>Query editor <span>⌘↵ to run</span></figcaption>
                         <pre><code><b>EXPLAIN</b>
@@ -194,7 +228,16 @@
                     <p>Test and switch saved connections in native tabs and windows. Share only the connections you choose with approved MCP clients, using the privileges of the shared role.</p>
                 </article>
             </div>
-            <p class="feature-notes"><a href="https://github.com/gitlares/FSPG/blob/main/CHANGELOG.fork.md">Changelog and performance measurements ↗</a></p>
+            <div class="feature-index">
+                <h3>More of the workspace</h3>
+                <dl>
+                    <div><dt>Browse &amp; edit</dt><dd>Page through 50, 100 or 200 rows, sort and select multiple rows, insert with type and default hints, or review cascade deletes. The resizable inspector shows object metadata and selected values.</dd></div>
+                    <div><dt>Structure &amp; Definition</dt><dd>Edit column types, lengths, defaults and nullability. Browse DDL, create indexes, manage triggers, and edit routines by signature. Inspect roles and memberships and grant or revoke privileges.</dd></div>
+                    <div><dt>Query controls</dt><dd>Use native Find, line numbers, a configurable font and the SQL Function Library. See execution time, stop a running query, or set a statement timeout. Results are capped at 2,000 rows.</dd></div>
+                    <div><dt>Native Mac workspace</dt><dd>Switch views with ⌘1–⌘5. Search the schema tree, refresh it separately from table rows, and use a fixed toolbar with resizable side panels. Light and Dark appearance follow the system accent.</dd></div>
+                </dl>
+            </div>
+            <p class="feature-notes"><a href="https://github.com/gitlares/FSPG#feature-checklist">Complete feature checklist ↗</a> <a href="https://github.com/gitlares/FSPG/blob/main/CHANGELOG.fork.md">Changelog and performance measurements ↗</a></p>
         </section>
         <section id="install" class="shell section install">
             <div>
