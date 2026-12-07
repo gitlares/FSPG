@@ -125,7 +125,7 @@ FSPG can serve the connections you choose to AI assistants that support the [Mod
 
 1. Open **Settings → MCP** and turn on **Enable MCP server**.
 2. Edit each connection the assistant may use and set **MCP Access** to **Read-only**. Other connections stay invisible.
-3. In **Settings → MCP → Connect a Client**, click **Add** next to Claude Code, Claude Desktop or Cursor. For other clients, use **Copy JSON Config**; the entry runs `SequelPG.app/Contents/MacOS/SequelPG --mcp-stdio`.
+3. In **Settings → MCP → Connect a Client**, click **Add** next to Claude Code, Claude Desktop or Cursor. For other clients, use **Copy JSON Config**; the entry runs `FSPG.app/Contents/MacOS/SequelPG --mcp-stdio`.
 4. The first time a client calls a tool, FSPG asks whether to allow it. Allowed clients are listed in Settings, where you can revoke them.
 
 Tools: `list_connections`, `list_databases`, `list_schemas`, `list_objects`, `describe_table`, `get_ddl`, `run_query`, `explain_query`.

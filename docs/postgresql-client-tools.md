@@ -17,10 +17,10 @@ The archive audit reads the linker maps, checks allowed archives and license tex
 ## Verify on a clean Mac
 
 1. Use an Apple Silicon Mac or VM running macOS 14.4 or later, without PostgreSQL clients or developer tools installed. Copy the entire locally signed app, and the public certificate of the isolated test CA. The server private key stays on the test server.
-2. Run `codesign --verify --deep --strict /path/to/SequelPG.app`. Leave the client directory in Settings → Tools empty. Launch from Finder. A local ad-hoc build has no Developer ID or notarization.
+2. Run `codesign --verify --deep --strict /path/to/FSPG.app`. Leave the client directory in Settings → Tools empty. Launch from Finder. A local ad-hoc build has no Developer ID or notarization.
 3. Use two disposable PostgreSQL servers reachable from the VM. Choose File → Clone Database, select the two profiles, and enter a fresh destination name. Check row data and foreign keys after a same-major copy and a copy from 16 to 18. Try 18 to 16 and verify the target database was never created.
 4. Repeat using Prefer, Require, Verify CA and Verify Full. For verified connections select the test CA. For Verify Full use the hostname in the server certificate. A different CA must fail verification.
 5. Cancel while the destination is restoring a sizeable table or building an index. Reconnect to the newly created database and verify that the clone transaction left no copied objects.
-6. Open the client acknowledgments from the app menu. Launch the helpers using `env -i /path/to/SequelPG.app/Contents/Helpers/pg_dump-16 --version`, repeating for each client and major.
+6. Open the client acknowledgments from the app menu. Launch the helpers using `env -i /path/to/FSPG.app/Contents/Helpers/pg_dump-16 --version`, repeating for each client and major.
 
 Local regression coverage includes the fifteen supported version pairs, a cross-server 16 → 18 clone, 18 → 18 clones with four TLS modes, and cancellation while PostgreSQL was building an index. The integration tests check that the table created earlier in that transaction disappears. The packaged 15.20 clients were also exercised against isolated servers for 15 → 15 and 15 → 18 copies, checking rows and a foreign key. TLS verification used the local test CA. A clean Sonoma VM and a publicly issued server certificate were outside this run.

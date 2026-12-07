@@ -8,7 +8,7 @@ enum MCPClientInstaller {
 
     /// The executable an MCP client launches.
     static var bridgeExecutable: String {
-        Bundle.main.executableURL?.path ?? "/Applications/SequelPG.app/Contents/MacOS/SequelPG"
+        Bundle.main.executableURL?.path ?? "/Applications/FSPG.app/Contents/MacOS/SequelPG"
     }
 
     static var bridgeArguments: [String] {

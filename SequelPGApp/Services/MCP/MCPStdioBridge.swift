@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// The process an MCP client (Claude Code, Claude Desktop, Cursor…) starts:
-/// `SequelPG.app/Contents/MacOS/SequelPG --mcp-stdio`. It never starts the UI;
+/// `FSPG.app/Contents/MacOS/SequelPG --mcp-stdio`. It never starts the UI;
 /// it connects to the MCP socket of the running app — launching the app in
 /// the background when needed — and copies bytes between stdio and the
 /// socket. All database work, passwords included, stays inside the app.

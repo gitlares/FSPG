@@ -6,8 +6,8 @@ cd "$root"
 work=${PGTOOLS_WORK:-"$HOME/Library/Caches/SequelPG/pg-tools"}
 derived=${DERIVED_DATA_PATH:-"$root/build/pg-tools-derived"}
 out=${1:-"$root/build/pg-tools-local"}
-if [[ -e "$out/SequelPG.app" ]]; then
-    echo "Choose a new output directory: $out/SequelPG.app already exists." >&2
+if [[ -e "$out/FSPG.app" ]]; then
+    echo "Choose a new output directory: $out/FSPG.app already exists." >&2
     exit 1
 fi
 Scripts/build-pg-tools.sh
@@ -16,16 +16,16 @@ xcodebuild -scheme SequelPG -configuration Release -destination 'platform=macOS,
 mkdir -p "$out"
 staging=$(mktemp -d "$out/.package.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
-app="$staging/SequelPG.app"
+app="$staging/FSPG.app"
 ditto "$derived/Build/Products/Release/SequelPG.app" "$app"
-(cd "$staging" && du -sk SequelPG.app) > "$staging/size-before-kib.txt"
+(cd "$staging" && du -sk FSPG.app) > "$staging/size-before-kib.txt"
 ditto "$work/Contents" "$app/Contents"
 codesign --force --sign - --options runtime --entitlements SequelPGApp/Resources/SequelPGApp.entitlements "$app"
 codesign --verify --deep --strict "$app"
-(cd "$staging" && du -sk SequelPG.app) > "$staging/size-after-kib.txt"
+(cd "$staging" && du -sk FSPG.app) > "$staging/size-after-kib.txt"
 for binary in "$work"/Contents/Helpers/*; do
     file=${binary#"$work/Contents/"}
-    (cd "$staging" && otool -L "SequelPG.app/Contents/$file")
+    (cd "$staging" && otool -L "FSPG.app/Contents/$file")
 done > "$staging/otool.txt"
 for binary in "$app"/Contents/Helpers/*; do env -i PATH=/usr/bin:/bin "$binary" --version; done
 mv "$staging"/* "$out/"
