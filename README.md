@@ -1,3 +1,5 @@
+<img src="docs/branding/FSPG.svg" width="96" height="96" alt="FS Postgree">
+
 # FS Postgree (FSPG)
 
 **Fast & Simple.** A native PostgreSQL client for macOS and an independently maintained fork of [SequelPG](https://github.com/mihailShumilov/SequelPG).

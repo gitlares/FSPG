@@ -82,7 +82,13 @@ struct AppCommands: Commands {
     private var isConnected: Bool { appVM?.isConnected ?? false }
 
     var body: some Commands {
-        CommandGroup(after: .appInfo) {
+        CommandGroup(replacing: .appInfo) {
+            Button("About FS Postgree") {
+                NSApp.orderFrontStandardAboutPanel(options: [
+                    .applicationName: "FS Postgree",
+                    .credits: NSAttributedString(string: "Fast & Simple\nBased on SequelPG by Mihail Shumilov and contributors.")
+                ])
+            }
             if let url = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt") {
                 Button("PostgreSQL Acknowledgments…") {
                     if let notices = try? String(contentsOf: url, encoding: .utf8) {
