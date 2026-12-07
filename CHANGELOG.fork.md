@@ -2,6 +2,10 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 0.1.0-beta.1 · Build 44
+
+First FS Postgree beta under the fork’s own version numbering. The feature set includes the schema comparison, cloning and editing workflows documented below through build 43. This Apple Silicon test build is signed ad hoc. Install it manually; it has no automatic updater.
+
 ## 2026-12-07 · 0.4.0 build 43 · Schema comparison
 
 - Compare tables, columns, indexes and table constraints across two schemas, including schemas on different PostgreSQL servers. Inspect each difference and choose the changes to include in the destination SQL.
