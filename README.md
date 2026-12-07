@@ -1,8 +1,28 @@
-<img src="docs/branding/FSPG.svg" width="96" height="96" alt="FS Postgree">
+<div align="center">
 
-# FS Postgree (FSPG)
+<img src="docs/branding/FSPG.svg" width="128" height="128" alt="FS Postgree elephant and database icon">
 
-**Fast & Simple.** A native PostgreSQL client for macOS and an independently maintained fork of [SequelPG](https://github.com/mihailShumilov/SequelPG).
+<h1>FS Postgree</h1>
+
+<p><strong>Fast &amp; Simple</strong> · A native PostgreSQL workspace for the Mac</p>
+
+<p>
+  <img alt="macOS 14.4 or later" src="https://img.shields.io/badge/macOS-14.4%2B-30363d?logo=apple&amp;logoColor=white">
+  <img alt="Apple Silicon M1 or later" src="https://img.shields.io/badge/Apple_Silicon-M1%2B-73A822">
+  <img alt="Bundled PostgreSQL tools 15 to 19" src="https://img.shields.io/badge/PostgreSQL_tools-15%E2%80%9319-416681?logo=postgresql&amp;logoColor=white">
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-476918"></a>
+</p>
+
+<p><a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
+
+</div>
+
+FSPG is an independently maintained fork of [SequelPG](https://github.com/mihailShumilov/SequelPG). Browse a table, inspect its keys, or review the SQL for a migration between two servers in one macOS app.
+
+| Working with data | Working with schemas |
+| --- | --- |
+| **Browse and edit** rows in a native grid. Follow a foreign key to its referenced row. | **Compare two schemas** across servers. Inspect changed keys and their dependencies before applying SQL. |
+| **[Import a CSV](#importing-csv)** to insert or update rows. Use a transaction to roll back on error. | **[Clone a database](#cloning-a-database)** into a new destination and watch the copy progress. |
 
 ## Why this fork exists
 
