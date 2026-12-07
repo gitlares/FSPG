@@ -10,10 +10,11 @@ struct TriggerInfo: Identifiable, Sendable, Equatable, Hashable {
     let timing: String
     /// Event keywords: INSERT / UPDATE / DELETE / TRUNCATE (may combine with `OR`).
     let event: String
-    /// The function the trigger fires, formatted as schema.name.
+    /// The full CREATE TRIGGER statement returned by PostgreSQL.
     let actionStatement: String
     /// True when `pg_trigger.tgenabled = 'D'`.
     let isDisabled: Bool
+    let canReplace: Bool
 
     init(
         schema: String,
@@ -22,7 +23,8 @@ struct TriggerInfo: Identifiable, Sendable, Equatable, Hashable {
         timing: String,
         event: String,
         actionStatement: String,
-        isDisabled: Bool
+        isDisabled: Bool,
+        canReplace: Bool = false
     ) {
         self.id = "\(schema).\(table).\(name)"
         self.schema = schema
@@ -32,5 +34,6 @@ struct TriggerInfo: Identifiable, Sendable, Equatable, Hashable {
         self.event = event
         self.actionStatement = actionStatement
         self.isDisabled = isDisabled
+        self.canReplace = canReplace
     }
 }

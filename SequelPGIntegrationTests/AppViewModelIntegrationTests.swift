@@ -319,13 +319,13 @@ final class AppViewModelIntegrationTests: IntegrationTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         let csv = dir.appendingPathComponent("r.csv")
-        vm.exportResult(result, format: .csv, to: csv)
+        await vm.exportResult(result, format: .csv, to: csv)
         let csvText = try String(contentsOf: csv, encoding: .utf8)
         XCTAssertTrue(csvText.hasPrefix("id,name"), csvText)
         XCTAssertTrue(csvText.contains("Person 02"))
 
         let json = dir.appendingPathComponent("r.json")
-        vm.exportResult(result, format: .json, to: json)
+        await vm.exportResult(result, format: .json, to: json)
         let decoded = try JSONSerialization.jsonObject(with: Data(contentsOf: json)) as? [[String: Any]]
         XCTAssertEqual(decoded?.count, 2)
     }

@@ -7,6 +7,59 @@ import XCTest
 final class IntrospectionTests: IntegrationTestCase {
     private func names(_ objects: [DBObject]) -> Set<String> { Set(objects.map(\.name)) }
 
+    func testEditTriggerIsAtomicAndPreservesFiringMode() async throws {
+        let client = try await connect()
+        let schema = try await makeScratchSchema(on: client)
+        let table = "\(schema).items"
+        try await client.exec("CREATE TABLE \(table) (amount integer)")
+        for name in ["first_fn", "second_fn"] {
+            try await client.exec("CREATE FUNCTION \(schema).\(name)() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$")
+        }
+        try await client.exec("CREATE TRIGGER track BEFORE INSERT ON \(table) FOR EACH ROW EXECUTE FUNCTION \(schema).first_fn()")
+        try await client.exec("ALTER TABLE \(table) DISABLE TRIGGER track")
+        func load() async throws -> TriggerInfo {
+            let triggers = try await client.listTriggers(schema: schema, table: "items")
+            XCTAssertEqual(triggers.count, 1)
+            return try XCTUnwrap(triggers.first)
+        }
+        let original = try await load()
+        let draft = "CREATE TRIGGER track AFTER UPDATE ON \(table) FOR EACH ROW WHEN (NEW.amount > 0) EXECUTE FUNCTION \(schema).second_fn()"
+        try await client.replaceTrigger(original, inDatabase: TestCluster.database, definition: draft)
+        let updated = try await load()
+        XCTAssertEqual(updated.timing, "AFTER")
+        XCTAssertEqual(updated.event, "UPDATE")
+        XCTAssertTrue(updated.isDisabled)
+        XCTAssertTrue(updated.actionStatement.contains("WHEN"))
+        XCTAssertTrue(updated.actionStatement.contains("second_fn"))
+        for (snapshot, invalid) in [(original, draft), (updated, draft.replacingOccurrences(of: "second_fn", with: "missing_fn")),
+                                    (updated, draft.replacingOccurrences(of: "TRIGGER track", with: "TRIGGER other"))] {
+            await assertThrowsAsync { try await client.replaceTrigger(snapshot, inDatabase: TestCluster.database, definition: invalid) }
+            let after = try await load()
+            XCTAssertEqual(after, updated)
+        }
+    }
+
+    func testEditRoutinePreservesOverloadsAndRejectsStaleOrInvalidChanges() async throws {
+        let client = try await connect()
+        let schema = try await makeScratchSchema(on: client)
+        try await client.exec("CREATE FUNCTION \(schema).example() RETURNS integer LANGUAGE sql AS 'SELECT 7'")
+        try await client.exec("CREATE FUNCTION \(schema).example(integer) RETURNS integer LANGUAGE sql AS 'SELECT 9'")
+        try await client.exec("CREATE PROCEDURE \(schema).example(text) LANGUAGE sql AS 'SELECT 4'")
+        for (type, signature, body) in [(DBObjectType.function, "example()", "SELECT 7"), (.procedure, "example(text)", "SELECT 4")] {
+            let object = DBObject(schema: schema, name: signature, type: type)
+            let original = try await client.getObjectDDL(schema: schema, name: signature, type: type)
+            let edited = original.replacingOccurrences(of: body, with: "SELECT 11")
+            let saved = try await client.replaceRoutine(object, inDatabase: TestCluster.database, original: original, draft: edited)
+            XCTAssertTrue(saved.contains("SELECT 11"))
+            await assertThrowsAsync { try await client.replaceRoutine(object, inDatabase: TestCluster.database, original: original, draft: original) }
+            await assertThrowsAsync { try await client.replaceRoutine(object, inDatabase: TestCluster.database, original: saved, draft: saved.replacingOccurrences(of: "SELECT 11", with: "SELECT FROM")) }
+            let actual = try await client.getObjectDDL(schema: schema, name: signature, type: type)
+            XCTAssertEqual(actual, saved)
+        }
+        let sibling = try await client.getObjectDDL(schema: schema, name: "example(integer)", type: .function)
+        XCTAssertTrue(sibling.contains("SELECT 9"))
+    }
+
     func testSchemasOnEveryServer() async throws {
         for server in TestCluster.Server.allCases {
             let client = try await connect(server)

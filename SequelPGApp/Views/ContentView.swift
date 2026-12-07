@@ -119,16 +119,6 @@ struct ConnectionWindowView: View {
                 })
             }
 
-            compactItem(ToolbarItem(id: "refresh", placement: .automatic) {
-                Button {
-                    Task { await appVM.refreshNavigator() }
-                } label: {
-                    toolbarLabel("Refresh", symbol: "arrow.clockwise")
-                }
-                .help("Reload schemas and objects (⌘R)")
-                .accessibilityIdentifier(A11yID.Workspace.refresh)
-            })
-
             compactItem(ToolbarItem(id: "database", placement: .automatic) {
                 Menu {
                     Button("Extensions…") { appVM.showExtensionsSheet = true }
@@ -151,16 +141,7 @@ struct ConnectionWindowView: View {
 
             ForEach(AppViewModel.MainTab.allCases, id: \.self) { mode in
                 compactItem(ToolbarItem(id: A11yID.Workspace.mode(mode.rawValue), placement: .principal) {
-                    Toggle(isOn: Binding(
-                        get: { appVM.selectedTab == mode },
-                        set: { if $0 { appVM.selectedTab = mode } }
-                    )) {
-                        toolbarLabel(mode.rawValue, symbol: mode.toolbarSymbol, selected: appVM.selectedTab == mode)
-                    }
-                    .toggleStyle(.button)
-                    .buttonStyle(.plain)
-                    .help(mode.rawValue)
-                    .accessibilityIdentifier(A11yID.Workspace.mode(mode.rawValue))
+                    WorkspaceModeButton(mode: mode, app: appVM)
                 })
             }
 
@@ -226,13 +207,13 @@ struct ConnectionWindowView: View {
         if #available(macOS 15, *) { .title } else { nil }
     }
 
-    private func toolbarLabel(_ title: String, symbol: String, selected: Bool = false) -> some View {
+    private func toolbarLabel(_ title: String, symbol: String) -> some View {
         Label {
             Text(title)
         } icon: {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .regular))
-                .foregroundStyle(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -243,6 +224,30 @@ struct ConnectionWindowView: View {
         } else {
             item
         }
+    }
+}
+
+/// Each hosted toolbar item observes the same selection that drives MainAreaView.
+private struct WorkspaceModeButton: View {
+    let mode: AppViewModel.MainTab
+    let app: AppViewModel
+
+    var body: some View {
+        let selected = app.selectedTab == mode
+        Button { app.selectedTab = mode } label: {
+            Image(systemName: mode.toolbarSymbol)
+                .symbolRenderingMode(.monochrome)
+                .font(.system(size: 13, weight: .regular))
+                .foregroundStyle(selected ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .frame(width: 32, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(mode.rawValue)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(selected ? "1" : "0")
+        .accessibilityIdentifier(A11yID.Workspace.mode(mode.rawValue))
+        .help(mode.rawValue)
     }
 }
 

@@ -125,7 +125,7 @@ struct AppCommands: Commands {
             // editor's native find bar everywhere else.
             Button(appVM?.selectedTab == .content && isConnected ? "Filter Rows" : "Find…") {
                 if let appVM, appVM.isConnected, appVM.selectedTab == .content {
-                    appVM.tableVM.showFilterBar.toggle()
+                    appVM.tableVM.filterFocusRequest += 1
                 } else {
                     TextFinderAction.send(.showFindInterface)
                 }
@@ -188,7 +188,7 @@ struct AppCommands: Commands {
         }
 
         CommandMenu("Database") {
-            Button("Refresh") {
+            Button("Refresh Database Structure") {
                 guard let appVM else { return }
                 Task { await appVM.refreshNavigator() }
             }

@@ -98,7 +98,15 @@ extension AppViewModel {
     }
 
     func dropIndex(_ index: IndexInfo) async {
-        let sql = "DROP INDEX \(quoteIdent(index.schema)).\(quoteIdent(index.name))"
+        await changeIndex(index, sql: "DROP INDEX \(quoteIdent(index.schema)).\(quoteIdent(index.name))")
+    }
+
+    func renameIndex(_ index: IndexInfo, to name: String) async {
+        let sql = "ALTER INDEX \(quoteIdent(index.schema)).\(quoteIdent(index.name)) RENAME TO \(quoteIdent(name))"
+        await executeSchemaChange(sql, schema: index.schema, table: index.table)
+    }
+
+    private func changeIndex(_ index: IndexInfo, sql: String) async {
         switch await performRowMutation(sql: sql) {
         case .success:
             await refreshSelectedTableMetadata(schema: index.schema, table: index.table)

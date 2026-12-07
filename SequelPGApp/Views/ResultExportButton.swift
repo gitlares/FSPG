@@ -44,6 +44,6 @@ struct ResultExportButton: View {
         panel.isExtensionHidden = false
         panel.nameFieldStringValue = "\(defaultFileName).\(format.fileExtension)"
         guard let url = FilePanels.chooseSaveURL(panel) else { return }
-        appVM.exportResult(result, format: format, to: url)
+        Task { await appVM.exportResult(result, format: format, to: url) }
     }
 }

@@ -24,8 +24,8 @@ struct ObjectTab: Identifiable, Equatable {
     var sortAscending: Bool
     var filters: [ContentFilter]
     var activeFilterSQL: String?
+    var evictedRowIdentity: [String: CellValue]?
     var selectedRowIndex: Int?
-    var showFilterBar: Bool
 
     init(dbObject: DBObject, pageSize: Int = 50) {
         self.id = UUID()
@@ -44,7 +44,6 @@ struct ObjectTab: Identifiable, Equatable {
         self.filters = [ContentFilter()]
         self.activeFilterSQL = nil
         self.selectedRowIndex = nil
-        self.showFilterBar = false
     }
 
     static func == (lhs: ObjectTab, rhs: ObjectTab) -> Bool {

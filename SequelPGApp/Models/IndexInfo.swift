@@ -13,6 +13,7 @@ struct IndexInfo: Identifiable, Sendable, Equatable, Hashable {
     let isUnique: Bool
     let isPrimary: Bool
     /// Access method: btree, gin, gist, hash, brin, spgist, etc.
+    let definition: String
     let method: String
     /// True when this is a partial index (`WHERE …` predicate present).
     let isPartial: Bool
@@ -24,6 +25,7 @@ struct IndexInfo: Identifiable, Sendable, Equatable, Hashable {
         columns: [String],
         isUnique: Bool,
         isPrimary: Bool,
+        definition: String,
         method: String,
         isPartial: Bool
     ) {
@@ -34,6 +36,7 @@ struct IndexInfo: Identifiable, Sendable, Equatable, Hashable {
         self.columns = columns
         self.isUnique = isUnique
         self.isPrimary = isPrimary
+        self.definition = definition
         self.method = method
         self.isPartial = isPartial
     }

@@ -256,6 +256,7 @@ actor MockDatabaseClient: PostgresClientProtocol {
     var droppedObjects: [(object: DBObject, database: String)] = []
     /// Returns the DROP statement to report, or throws. Default: a plain statement.
     var dropHandler: (@Sendable (DBObject) throws -> String)?
+    func replaceRoutine(_ object: DBObject, inDatabase database: String, original: String, draft: String) async throws -> String { draft }
     func drop(_ object: DBObject, inDatabase database: String, timeout: TimeInterval) async throws -> String {
         droppedObjects.append((object, database))
         if let dropHandler { return try dropHandler(object) }
@@ -290,7 +291,13 @@ actor MockDatabaseClient: PostgresClientProtocol {
     var stubbedAvailableExtensions: [ExtensionInfo] = []
     var stubbedRoles: [RoleInfo] = []
 
-    func listIndexes(schema: String, table: String) async throws -> [IndexInfo] { stubbedIndexes }
+    private var indexGate: AsyncStream<Void>?
+    func holdIndexes(until gate: AsyncStream<Void>) { indexGate = gate }
+
+    func listIndexes(schema: String, table: String) async throws -> [IndexInfo] {
+        if let indexGate { for await _ in indexGate {} }
+        return stubbedIndexes
+    }
     func listConstraints(schema: String, table: String) async throws -> [ConstraintInfo] { stubbedConstraints }
     func getDiagramColumns(schema: String, tables: [String]) async throws -> [String: [ColumnInfo]] {
         var result: [String: [ColumnInfo]] = [:]
@@ -300,6 +307,7 @@ actor MockDatabaseClient: PostgresClientProtocol {
         return result
     }
     func listForeignKeys(schema: String) async throws -> [ConstraintInfo] { stubbedForeignKeys }
+    func replaceTrigger(_ trigger: TriggerInfo, inDatabase database: String, definition: String) async throws {}
     func listTriggers(schema: String, table: String) async throws -> [TriggerInfo] { stubbedTriggers }
     func listPartitions(schema: String, table: String) async throws -> [DBObject] { stubbedPartitions }
     func listExtensions() async throws -> [ExtensionInfo] { stubbedExtensions }
@@ -807,6 +815,54 @@ final class AppViewModelTests: AppViewModelTestCase {
         // Content should have been loaded because tab is .content
         XCTAssertNotNil(vm.tableVM.contentResult)
         XCTAssertEqual(vm.tableVM.contentResult?.rowCount, 2)
+    }
+
+    func testFirstPageArrivesWhileIndexesArePending() async {
+        await makeConnectedVM()
+        vm.selectedTab = .content
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        await mockDB.holdIndexes(until: gate)
+        let pageStarted = expectation(description: "Content reads while indexes are pending")
+        await mockDB.setRunQueryHandler { _ in
+            pageStarted.fulfill()
+            return QueryResult(columns: ["id"], rows: [[.text("1")]], executionTime: 0, rowsAffected: nil, isTruncated: false)
+        }
+        let opening = Task { await vm.selectObject(DBObject(schema: "public", name: "items", type: .table)) }
+        await fulfillment(of: [pageStarted], timeout: 2)
+        release.finish()
+        await opening.value
+        XCTAssertEqual(vm.tableVM.contentResult?.rowCount, 1)
+    }
+
+    func testOversizedTabRestoresPageSortAndSelectedKeyAfterRefetch() async {
+        await makeConnectedVM()
+        vm.selectedTab = .content
+        let object = DBObject(schema: "public", name: "large", type: .table)
+        let large = QueryResult(columns: ["id", "body"], rows: [[.text("7"), .text(String(repeating: "x", count: 2200000))]],
+                                executionTime: 0, rowsAffected: nil, isTruncated: false)
+        await mockDB.setRunQueryHandler { _ in large }
+        await vm.selectObject(object)
+        vm.tableVM.currentPage = 2
+        vm.tableVM.sortColumn = "id"
+        vm.selectRow(index: 0, columns: large.columns, values: large.rows[0])
+        await vm.selectObject(DBObject(schema: "public", name: "other", type: .table))
+        XCTAssertNil(vm.tabs.first?.contentResult)
+        let updated = QueryResult(columns: ["id", "body"], rows: [[.text("6"), .text("other")], [.text("7"), .text("updated")]],
+                                  executionTime: 0, rowsAffected: nil, isTruncated: false)
+        await mockDB.setRunQueryHandler { _ in updated }
+        await vm.selectObject(object)
+        await vm.loadInitialContentIfNeeded()
+        XCTAssertEqual(vm.tableVM.currentPage, 2)
+        XCTAssertEqual(vm.tableVM.sortColumn, "id")
+        XCTAssertEqual(vm.tableVM.selectedRowIndex, 1)
+        XCTAssertEqual(vm.tableVM.selectedRowData?.last?.value, .text("updated"))
+    }
+
+    func testInspectorJSONPreviewKeepsSixSortedLinesAndRawFallback() async {
+        let preview = await InspectorJSONFormatter.shared.preview(#"{"z":9,"a":[1,2,3,4,5]}"#)
+        XCTAssertEqual(preview, "{\n  \"a\" : [\n    1,\n    2,\n    3,\n    4,\n…")
+        let invalid = await InspectorJSONFormatter.shared.preview("invalid")
+        XCTAssertEqual(invalid, "invalid")
     }
 
     func testContentModeSharesAnInFlightFirstPage() async {
@@ -1820,6 +1876,17 @@ final class AppViewModelTests: AppViewModelTestCase {
         XCTAssertTrue(vm.tableVM.activeFilterSQL?.contains("'42'") ?? false)
     }
 
+    func testPostgresRangeAndListFilters() {
+        vm.tableVM.filters = [ContentFilter(column: "id", op: .between, value: "2", upperValue: "10")]
+        XCTAssertEqual(vm.previewFilterSQL(), "WHERE \"id\" BETWEEN E'2' AND E'10'")
+        vm.tableVM.filters = [ContentFilter(column: "name", op: .notInOrNull, value: "O'Brien, Ana")]
+        XCTAssertEqual(vm.previewFilterSQL(), "WHERE (\"name\" NOT IN (E'O''Brien', E'Ana') OR \"name\" IS NULL)")
+        vm.tableVM.activeFilterSQL = "previous filter"
+        vm.tableVM.filters = [ContentFilter(column: "id", op: .between, value: "2")]
+        vm.applyContentFilters()
+        XCTAssertEqual(vm.tableVM.activeFilterSQL, "previous filter")
+    }
+
     func testNavigateForeignKeySwitchesToContentTab() async {
         await makeConnectedVM()
         vm.selectedTab = .query
@@ -1828,7 +1895,7 @@ final class AppViewModelTests: AppViewModelTestCase {
         await vm.navigateForeignKey(fromRow: vm.tableVM.contentResult!.rows[0], fk: singleColumnFK())
 
         XCTAssertEqual(vm.selectedTab, .content)
-        XCTAssertTrue(vm.tableVM.showFilterBar)
+        XCTAssertFalse(vm.tableVM.filters.isEmpty)
     }
 
     func testNavigateForeignKeyBuildsMultipleFiltersForCompositeFK() async {

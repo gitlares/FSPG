@@ -6,7 +6,7 @@ A lightweight, native macOS PostgreSQL client inspired by Sequel Pro.
 
 We liked [the original SequelPG](https://github.com/mihailShumilov/SequelPG) and wanted to build on it with a lighter, more responsive experience for everyday PostgreSQL work on the Mac. This fork focuses on reducing delays when browsing data, keeping large grids and diagrams responsive, and adopting modern macOS design with a compact native toolbar and Liquid Glass where supported.
 
-This is our first development snapshot. Thank you to Mihail Shumilov and the original contributors for building SequelPG and sharing it under the MIT license. We hope to propose focused improvements upstream where they fit the project's direction.
+Thank you to Mihail Shumilov and the original contributors for building SequelPG and sharing it under the MIT license. We hope to propose focused improvements upstream where they fit the project's direction.
 
 See the [fork changelog](CHANGELOG.fork.md) for our changes and the [upstream changelog](CHANGELOG.md) for the inherited release history.
 
@@ -55,6 +55,7 @@ Or use **Cmd+U** in Xcode.
 - [x] Double-click cell editing through a type-aware editor sheet, saved immediately
 - [x] Insert (form with per-column type/default hints) and delete records (with cascade-delete prompt for FK violations)
 - [x] Schema editing (add/drop/rename columns, change types, toggle nullable — double-click to edit)
+- [x] Edit trigger timing, events, conditions and function calls in Structure → Triggers
 - [x] Index creation sheet
 - [x] SQL editor with syntax highlighting, autocompletion, native find bar, query formatter, and a configurable font
 - [x] Query history log of every system- and user-issued query
@@ -65,6 +66,7 @@ Or use **Cmd+U** in Xcode.
 - [x] Native inspector panel (⌥⌘I): object facts and the selected row with type-aware editing
 - [x] Create database, schema, table, view, function, sequence, type, and domain from navigator
 - [x] Drop any database object from navigator context menu
+- [x] Edit and save function and procedure definitions, including trigger functions, with ⌘S
 - [x] Object Definition tab (DDL/source viewer for views, functions, sequences, types, etc.)
 - [x] Database-tools sheets: Extensions, Roles, SQL Function Library reference
 - [x] Content filter bar (Cmd+F) with column/operator/value filtering and SQL preview
@@ -164,9 +166,9 @@ SwiftFormat is used for consistent formatting. See [CONTRIBUTING.md](CONTRIBUTIN
 
 - No custom SSL certificate management (verify-ca and verify-full modes available).
 - CSV import targets existing tables.
-- No user/role management.
-- No triggers/procedures editing UI (view-only via Definition tab).
-- No schema diff.
+- Roles & Privileges lists roles and memberships and supports granting and revoking object privileges. Creating roles and editing role attributes or memberships still require SQL.
+- Editing trigger definitions requires PostgreSQL 14 or later. Constraint triggers and inherited partition triggers are read-only in the editor.
+- Schema comparison (schema diff) is not available. Database cloning creates a new destination database.
 
 ## Troubleshooting
 

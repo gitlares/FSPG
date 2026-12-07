@@ -11,6 +11,15 @@ struct ObjectDefinitionView: View {
     @State private var ddlText: String = ""
     @State private var isLoading = false
 
+    @State private var loadedObject: DBObject?
+    @State private var editTarget: DBObject?
+    @State private var editDatabase = ""
+    @State private var draft = ""
+    @State private var original = ""
+    @State private var saving = false
+    @State private var saveError: String?
+    @State private var saved = false
+
     var body: some View {
         VStack(spacing: 0) {
             if let obj = navigatorVM.selectedObject {
@@ -38,7 +47,12 @@ struct ObjectDefinitionView: View {
             }
         }
         .background(Theme.bg)
-        .task(id: navigatorVM.selectedObject?.id) {
+        .sheet(item: $editTarget) { object in
+            DefinitionEditorSheet(title: "Edit " + object.type.displayName, subtitle: editDatabase + " · " + object.schema + "." + object.name,
+                                  database: editDatabase, original: original, draft: $draft, saving: saving, saveError: saveError,
+                                  cancel: { editTarget = nil }, save: { await save(object) })
+        }
+        .task(id: [navigatorVM.connectedDatabase, navigatorVM.selectedObject?.id ?? ""]) {
             await loadDDL()
         }
     }
@@ -69,6 +83,17 @@ struct ObjectDefinitionView: View {
                 .disabled(isLoading)
                 .help("Reload the definition")
 
+                if saved { Label("Saved", systemImage: "checkmark.circle").foregroundStyle(.secondary) }
+                if [.function, .triggerFunction, .procedure].contains(obj.type) {
+                    Button("Edit…") {
+                        original = ddlText
+                        draft = ddlText
+                        editDatabase = navigatorVM.connectedDatabase
+                        saveError = nil
+                        editTarget = obj
+                    }
+                    .disabled(isLoading || loadedObject != obj || !ddlText.hasPrefix("CREATE OR REPLACE "))
+                }
                 if appVM.isRunnable(obj) {
                     Button {
                         appVM.functionRunTarget = obj
@@ -92,21 +117,80 @@ struct ObjectDefinitionView: View {
     }
 
     private func loadDDL() async {
+        loadedObject = nil
+        saved = false
+        let database = navigatorVM.connectedDatabase
         guard let obj = navigatorVM.selectedObject else {
             ddlText = ""
             return
         }
         isLoading = true
+        let result: String
         do {
-            ddlText = try await appVM.dbClient.getObjectDDL(schema: obj.schema, name: obj.name, type: obj.type)
+            result = try await appVM.dbClient.getObjectDDL(schema: obj.schema, name: obj.name, type: obj.type)
         } catch {
-            ddlText = "-- Error loading definition: \(error.localizedDescription)"
+            result = "-- Error loading definition: \(error.localizedDescription)"
         }
+        guard !Task.isCancelled, database == navigatorVM.connectedDatabase, obj == navigatorVM.selectedObject else { return }
+        ddlText = result
+        loadedObject = obj
         isLoading = false
+    }
+
+    private func save(_ object: DBObject) async {
+        guard !saving else { return }
+        saving = true
+        defer { saving = false }
+        do {
+            let definition = try await appVM.dbClient.replaceRoutine(object, inDatabase: editDatabase, original: original, draft: draft)
+            if navigatorVM.selectedObject == object, navigatorVM.connectedDatabase == editDatabase {
+                ddlText = definition
+                saved = true
+            }
+            editTarget = nil
+        } catch {
+            saveError = error.localizedDescription
+        }
     }
 
     private func editInQuery() {
         appVM.queryVM.queryText = ddlText
         appVM.selectedTab = .query
+    }
+}
+
+
+struct DefinitionEditorSheet: View {
+    @Environment(NavigatorViewModel.self) private var navigatorVM
+    @Environment(EditorPreference.self) private var editorPreference
+    let title: String
+    let subtitle: String
+    let database: String
+    let original: String
+    @Binding var draft: String
+    let saving: Bool
+    let saveError: String?
+    let cancel: () -> Void
+    let save: () async -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            Text(subtitle).foregroundStyle(.secondary)
+            SQLEditorView(text: $draft, completionMetadata: .init(schemas: navigatorVM.schemas(for: database), tables: navigatorVM.allLoadedTables, columns: []),
+                          autocompleteWhileTyping: editorPreference.autocompleteWhileTyping, font: editorPreference.editorFont)
+                .disabled(saving)
+            if let saveError { Text(saveError).foregroundStyle(.red).textSelection(.enabled) }
+            HStack {
+                if saving { ProgressView().controlSize(.small); Text("Saving…") }
+                Spacer()
+                Button("Cancel") { cancel() }.disabled(saving)
+                Button("Save") { Task { await save() } }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(saving || draft == original || draft.isEmpty)
+            }
+        }
+        .padding().frame(minWidth: 620, minHeight: 380)
+        .interactiveDismissDisabled(saving || draft != original)
     }
 }

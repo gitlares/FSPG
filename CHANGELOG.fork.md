@@ -2,6 +2,28 @@
 
 Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/SequelPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 2026-12-07 · Structure editing and workspace performance
+
+### PostgreSQL editing
+
+- Edit functions, procedures and trigger functions in Definition with the SQL editor and save with ⌘S. Overloaded routines are identified by signature. A rejected save keeps the draft and displays the server error.
+- Edit an ordinary trigger’s timing, events, condition and function call in Structure → Triggers on PostgreSQL 14 or later. Saving checks for a stale definition and runs in a transaction that preserves the trigger’s firing mode.
+- Resize the Columns and metadata panels independently of the window height. The lower panel has sections for indexes, constraints, triggers and partitions. Index names support inline renaming. Double-click focus on an already-selected index can still be unreliable.
+- Choose column types with a searchable picker that includes user-defined types from the current database. Structure reports when a schema change is in progress, succeeds or fails.
+
+### Browsing and export
+
+- Highlight the active workspace mode in the toolbar. Refresh the schema tree from the navigator footer or refresh the current table page beside Export.
+- Keep the first Content filter visible. Clear it in place and add or remove further conditions, including PostgreSQL operators such as ILIKE, IN and BETWEEN.
+- Write CSV and JSON result exports incrementally and replace the destination after serialization succeeds.
+
+### Performance and verification
+
+- Start the first Content page once its columns and filters are ready. Indexes, constraints, triggers and partitions load alongside the page. With a simulated 150 ms index delay, first rows reached the model in 2.2 ms versus 152 ms previously.
+- Format visible JSON previews off the main thread and discard obsolete queued work. On an M3 Pro, formatting a 1.06 MB document took a median 36.3 ms versus 55.5 ms previously (seven samples, same six-line output).
+- Keep small inactive pages cached and refetch pages exceeding an estimated 2 MiB on return. Tabs retain their filters, sort and page. In a synthetic 12-tab test with 200 large text rows per page, additional heap allocation fell from 112.7 MiB to 9.5 MiB. These figures measure the model, not the whole window.
+- Passed 763 macOS unit tests. Focused PostgreSQL 18.7 integration tests covered routine overloads, trigger replacement and rollback, and the Content edit/insert/delete round trip.
+
 ## 0.4.0 · Build 35 · 2026-12-06
 
 Adds CSV import and updates, database cloning, and macOS workspace fixes.

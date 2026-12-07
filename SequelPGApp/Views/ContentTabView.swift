@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Rows of the selected table or view: optional filter bar, the data grid,
-/// and a bottom bar with insert/delete, filter toggle, page size, paging,
+/// Rows of the selected table or view: filter bar, the data grid,
+/// and a bottom bar with insert/delete, refresh, page size, paging,
 /// export, and the approximate row count.
 struct ContentTabView: View {
     @Environment(AppViewModel.self) var appVM
@@ -10,11 +10,12 @@ struct ContentTabView: View {
 
     @State private var showSQLPreview = false
 
+    @FocusState private var focusedFilter: UUID?
+
     var body: some View {
         @Bindable var tableVM = tableVM
         VStack(spacing: 0) {
-            // Filter bar (toggle with ⌘F)
-            if tableVM.showFilterBar, navigatorVM.selectedObject?.type.hasQueryableContent == true {
+            if navigatorVM.selectedObject?.type.hasQueryableContent == true {
                 filterBar
                 Divider()
             }
@@ -83,6 +84,9 @@ struct ContentTabView: View {
             }
         }
         .background(Theme.bg)
+        .onChange(of: tableVM.filterFocusRequest) { _, _ in
+            focusedFilter = tableVM.filters.first?.id
+        }
         .sheet(isPresented: Binding(
             get: { tableVM.isInsertingRow },
             set: { if !$0 { appVM.cancelInsertRow() } }
@@ -150,6 +154,7 @@ struct ContentTabView: View {
         let hasUsableFilter = tableVM.filters.contains {
             $0.op == .isNull || $0.op == .isNotNull || !$0.value.trimmingCharacters(in: .whitespaces).isEmpty
         }
+        let incomplete = tableVM.filters.contains(where: \.hasIncompleteOperands)
         return VStack(spacing: 6) {
             ForEach($tableVM.filters) { $filter in
                 filterRow(filter: $filter, columnNames: columnNames)
@@ -159,12 +164,12 @@ struct ContentTabView: View {
                 Button("Clear") {
                     appVM.clearContentFilters()
                 }
-                .disabled(tableVM.activeFilterSQL == nil && !hasUsableFilter)
+                .disabled(tableVM.activeFilterSQL == nil && tableVM.filters.count == 1 && !hasUsableFilter && tableVM.filters.first?.column == "" && tableVM.filters.first?.op == .contains)
 
                 Button("Show SQL") {
                     showSQLPreview.toggle()
                 }
-                .disabled(!hasUsableFilter)
+                .disabled(incomplete || !hasUsableFilter)
 
                 Spacer()
 
@@ -179,7 +184,7 @@ struct ContentTabView: View {
                 }
                 .keyboardShortcut(.return, modifiers: .command)
                 .buttonStyle(.borderedProminent)
-                .disabled(!hasUsableFilter && tableVM.activeFilterSQL == nil)
+                .disabled(incomplete || (!hasUsableFilter && tableVM.activeFilterSQL == nil))
             }
         }
         .controlSize(.small)
@@ -189,7 +194,8 @@ struct ContentTabView: View {
     }
 
     private func filterRow(filter: Binding<ContentFilter>, columnNames: [String]) -> some View {
-        HStack(spacing: 6) {
+        let isFirst = filter.wrappedValue.id == tableVM.filters.first?.id
+        return HStack(spacing: 6) {
             Picker("Column", selection: filter.column) {
                 Text("Any Column").tag("")
                 ForEach(columnNames, id: \.self) { name in
@@ -197,23 +203,37 @@ struct ContentTabView: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 150)
+            .frame(maxWidth: 150)
 
-            Picker("Operator", selection: filter.op) {
+            let operatorPicker = Picker("Operator", selection: filter.op) {
                 ForEach(FilterOperator.allCases, id: \.self) { op in
                     Text(op.rawValue).tag(op)
                 }
             }
             .labelsHidden()
-            .frame(width: 130)
+            .frame(maxWidth: 130)
+
+            if filter.wrappedValue.op.needsValue {
+                operatorPicker
+            } else {
+                operatorPicker.focused($focusedFilter, equals: filter.wrappedValue.id)
+            }
 
             // Value field (hidden for is null / is not null)
             if filter.wrappedValue.op.needsValue {
-                TextField("Value", text: filter.value)
+                let op = filter.wrappedValue.op
+                let prompt = (op == .inList || op == .notInOrNull) ? "Values, separated by commas" : (op == .between ? "From" : "Value")
+                TextField(prompt, text: filter.value)
                     .textFieldStyle(.roundedBorder)
+                    .focused($focusedFilter, equals: filter.wrappedValue.id)
                     .onSubmit {
                         appVM.applyContentFilters()
                     }
+                if op == .between {
+                    TextField("To", text: filter.upperValue)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { appVM.applyContentFilters() }
+                }
             } else {
                 Spacer()
             }
@@ -228,22 +248,25 @@ struct ContentTabView: View {
             .accessibilityLabel("Add filter")
 
             Button {
-                tableVM.filters.removeAll { $0.id == filter.id }
+                if isFirst {
+                    filter.wrappedValue.clear()
+                } else {
+                    let id = filter.wrappedValue.id
+                    tableVM.filters.removeAll { $0.id == id }
+                }
             } label: {
-                Image(systemName: "minus")
+                Image(systemName: isFirst ? "xmark.circle" : "minus")
             }
             .buttonStyle(.borderless)
-            .disabled(tableVM.filters.count <= 1)
-            .help("Remove this condition")
-            .accessibilityLabel("Remove filter")
+            .help(isFirst ? "Clear the first condition" : "Remove this condition")
+            .accessibilityLabel(isFirst ? "Clear first filter" : "Remove filter")
         }
     }
 
     // MARK: - Bottom Bar
 
     private var bottomBar: some View {
-        let filterActive = tableVM.activeFilterSQL != nil
-        return BottomBar {
+        BottomBar {
             Button {
                 appVM.startInsertRow()
             } label: {
@@ -269,18 +292,6 @@ struct ContentTabView: View {
             .accessibilityIdentifier(A11yID.Content.deleteRow)
 
             Divider().frame(height: 14)
-
-            Button {
-                tableVM.showFilterBar.toggle()
-            } label: {
-                Image(systemName: filterActive
-                    ? "line.3.horizontal.decrease.circle.fill"
-                    : "line.3.horizontal.decrease.circle")
-                    .foregroundStyle(filterActive ? Color.accentColor : Color.primary)
-            }
-            .help("Filter rows (⌘F)")
-            .accessibilityLabel("Toggle filter bar")
-            .accessibilityIdentifier(A11yID.Content.toggleFilter)
 
             Picker("Rows per page", selection: Binding(
                 get: { tableVM.pageSize },
@@ -347,6 +358,17 @@ struct ContentTabView: View {
                     .controlSize(.small)
                     .accessibilityLabel("Reloading rows")
             }
+
+            Button {
+                appVM.clearSelectedRow()
+                appVM.reloadContentPage()
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .disabled(tableVM.isLoadingContent || tableVM.isInsertingRow || appVM.isLoadingStructure)
+            .help("Reload this page with the current filters and sort order")
+            .accessibilityLabel("Refresh table content")
+            .accessibilityIdentifier(A11yID.Content.refresh)
 
             ResultExportButton(
                 result: tableVM.contentResult,

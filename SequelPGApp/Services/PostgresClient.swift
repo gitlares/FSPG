@@ -62,6 +62,7 @@ protocol PostgresClientProtocol: Sendable {
     func listDatabases() async throws -> [String]
     func switchDatabase(to database: String, profile: ConnectionProfile, password: String?, sshPassword: String?) async throws
     func getObjectDDL(schema: String, name: String, type: DBObjectType) async throws -> String
+    func replaceRoutine(_ object: DBObject, inDatabase database: String, original: String, draft: String) async throws -> String
     /// Drops a navigator object with CASCADE, refusing if the live connection
     /// is no longer on `database`. Overloadable objects (functions, procedures,
     /// aggregates, operators) are resolved to exactly one catalog entry in the
@@ -71,6 +72,7 @@ protocol PostgresClientProtocol: Sendable {
     // Per-table metadata
     func listIndexes(schema: String, table: String) async throws -> [IndexInfo]
     func listConstraints(schema: String, table: String) async throws -> [ConstraintInfo]
+    func replaceTrigger(_ trigger: TriggerInfo, inDatabase database: String, definition: String) async throws
     func listTriggers(schema: String, table: String) async throws -> [TriggerInfo]
     func listPartitions(schema: String, table: String) async throws -> [DBObject]
     /// Every foreign-key constraint in a schema, in one query. Used to draw ERD
@@ -900,6 +902,38 @@ actor DatabaseClient: PostgresClientProtocol {
         }
     }
 
+    /// Validate and replace the selected overload on a single leased connection.
+    func replaceRoutine(_ object: DBObject, inDatabase database: String, original: String, draft: String) async throws -> String {
+        guard let client else { throw AppError.notConnected }
+        let keyword = object.type == .procedure ? "PROCEDURE" : "FUNCTION"
+        guard [.function, .triggerFunction, .procedure].contains(object.type),
+              original.hasPrefix("CREATE OR REPLACE " + keyword + " "),
+              let declaration = original.components(separatedBy: "\n").first,
+              draft.hasPrefix(declaration + "\n") else {
+            throw AppError.validationFailed(["Keep the original routine name and argument declaration."])
+        }
+        let lookup = makeObjectDDLQuery(schema: object.schema, name: object.name, type: object.type)
+        do {
+            return try await Self.withCatalogSession(client: client) { connection in
+                try await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", logger: connection.logger)
+                let currentDatabase = try await Self.firstString(connection.query("SELECT current_database()", logger: connection.logger))
+                guard currentDatabase == database else { throw AppError.validationFailed(["The database changed. Reopen the routine."]) }
+                let current = try await Self.firstString(connection.query(lookup, logger: connection.logger))
+                guard current == original else { throw AppError.validationFailed(["The definition changed on the server. Copy your draft and reload before saving."]) }
+                // Validate the edited body with the database's configured search path.
+                try await connection.query("SET LOCAL search_path TO DEFAULT", logger: connection.logger)
+                for try await _ in try await connection.query(PostgresQuery(unsafeSQL: draft), logger: connection.logger) {}
+                try await connection.query("SET LOCAL search_path = pg_catalog, pg_temp", logger: connection.logger)
+                guard let saved = try await Self.firstString(connection.query(lookup, logger: connection.logger)) else {
+                    throw AppError.queryFailed("Could not read the saved routine.")
+                }
+                return saved
+            }
+        } catch let error as PSQLError {
+            throw AppError.queryFailed(Self.formatPSQLError(error))
+        }
+    }
+
     // MARK: - Drop
 
     func drop(_ object: DBObject, inDatabase database: String, timeout: TimeInterval) async throws -> String {
@@ -1016,9 +1050,11 @@ actor DatabaseClient: PostgresClientProtocol {
             kindFilter = (hasProkind ? "p.prokind = 'f'" : "NOT p.proisagg AND NOT p.proiswindow")
                 + " AND NOT \(returnsTrigger)"
         case .triggerFunction:
+            if name.hasSuffix(")") { match = CatalogSignature.routine }
             kindFilter = (hasProkind ? "p.prokind = 'f'" : "NOT p.proisagg") + " AND \(returnsTrigger)"
         case .procedure:
             guard hasProkind else { return nil }
+            if name.hasSuffix(")") { match = CatalogSignature.routine }
             kindFilter = "p.prokind = 'p'"
         case .aggregate:
             kindFilter = hasProkind ? "p.prokind = 'a'" : "p.proisagg"
@@ -2210,21 +2246,21 @@ actor DatabaseClient: PostgresClientProtocol {
         // nor a reliable way to filter them out. Skip the fetch entirely there.
         async let procedures: [DBObject] = pgVersion >= 11
             ? fetchNamedObjects(client: client, schema: schema, query: """
-                SELECT p.proname FROM pg_proc p
+                SELECT \(unescaped: CatalogSignature.routine) FROM pg_proc p
                 JOIN pg_namespace n ON p.pronamespace = n.oid
                 WHERE n.nspname = \(schema) AND p.prokind = 'p'
                 ORDER BY p.proname
-                """, type: .procedure)
+                """, type: .procedure, catalogSession: true)
             : []
 
         let triggerKindFilter = pgVersion >= 11 ? "AND p.prokind = 'f'" : "AND NOT p.proisagg"
         async let triggerFunctions = fetchNamedObjects(client: client, schema: schema, query: """
-            SELECT p.proname FROM pg_proc p
+            SELECT \(unescaped: CatalogSignature.routine) FROM pg_proc p
             JOIN pg_namespace n ON p.pronamespace = n.oid
             JOIN pg_type t ON p.prorettype = t.oid
             WHERE n.nspname = \(schema) AND t.typname = 'trigger' \(unescaped: triggerKindFilter)
             ORDER BY p.proname
-            """, type: .triggerFunction)
+            """, type: .triggerFunction, catalogSession: true)
 
         return SchemaObjects(
             aggregates: try await aggregates,
@@ -2583,7 +2619,7 @@ actor DatabaseClient: PostgresClientProtocol {
         // ("foo(integer, text)"). Round-trip it through regprocedure to
         // pin down a single pg_proc OID even when the function is overloaded.
         let (baseName, argList) = splitFunctionSignature(name)
-        let hasSignature = !argList.isEmpty && argList != "*"
+        let hasSignature = name.hasSuffix(")") && argList != "*"
 
         let query: PostgresQuery
         if hasSignature {
@@ -2744,30 +2780,12 @@ actor DatabaseClient: PostgresClientProtocol {
     private func makeObjectDDLQuery(schema: String, name: String, type: DBObjectType) -> PostgresQuery {
         switch type {
         case .function, .procedure, .triggerFunction:
-            // `name` may include args like "my_func(integer, text)". Match by
-            // full identity signature via regprocedure so overloads resolve to
-            // the exact function the user is viewing. Fall back to name-only
-            // lookup only when the signature can't be formed.
-            let (baseName, argList) = splitFunctionSignature(name)
-            let hasArgs = !argList.isEmpty && argList != "*"
-            if hasArgs {
-                // Quote both identifier parts — the regprocedure cast parses
-                // its input like SQL source, so CamelCase / spaced names need
-                // quoting to resolve. The literal itself is a bind parameter.
-                let regprocLiteral = "\(quoteIdent(schema)).\(quoteIdent(baseName))(\(argList))"
-                return """
-                    SELECT pg_get_functiondef(p.oid)
-                    FROM pg_proc p
-                    WHERE p.oid = \(regprocLiteral)::regprocedure
-                    LIMIT 1
-                    """
-            }
+            // A scalar subquery rejects ambiguous legacy bare names.
             return """
-                SELECT pg_get_functiondef(p.oid)
-                FROM pg_proc p
-                JOIN pg_namespace n ON p.pronamespace = n.oid
-                WHERE n.nspname = \(schema) AND p.proname = \(baseName)
-                LIMIT 1
+                SELECT (SELECT pg_get_functiondef(p.oid)
+                        FROM pg_proc p JOIN pg_namespace n ON p.pronamespace = n.oid
+                        WHERE n.nspname = \(schema)
+                          AND (\(unescaped: CatalogSignature.routine) = \(name) OR p.proname = \(name)))
                 """
         case .aggregate:
             // pg_get_functiondef errors on aggregate OIDs ("is an aggregate
@@ -3040,7 +3058,8 @@ actor DatabaseClient: PostgresClientProtocol {
             let cols = (try? ra["cols"].decode([String].self)) ?? []
             result.append(IndexInfo(
                 schema: schema, table: table, name: name, columns: cols,
-                isUnique: isUnique, isPrimary: isPrimary, method: method, isPartial: isPartial
+                isUnique: isUnique, isPrimary: isPrimary, definition: try ra["defn"].decode(String.self),
+                method: method, isPartial: isPartial
             ))
         }
         return result
@@ -3165,6 +3184,8 @@ actor DatabaseClient: PostgresClientProtocol {
 
     func listTriggers(schema: String, table: String) async throws -> [TriggerInfo] {
         guard let client else { throw AppError.notConnected }
+        let version = await detectServerVersion(client: client)
+        let replaceable = version >= 14 ? "t.tgconstraint = 0 AND t.tgparentid = 0" : "false"
         // `information_schema.triggers` emits one row per fired event; collapse
         // to one row per trigger so users see a single entry for `INSERT OR UPDATE`.
         let query: PostgresQuery = """
@@ -3184,7 +3205,8 @@ actor DatabaseClient: PostgresClientProtocol {
                      WHERE (t.tgtype::int & v.mask) <> 0
                    ), ' OR ') AS event,
                    pg_get_triggerdef(t.oid, true) AS action,
-                   t.tgenabled = 'D' AS disabled
+                   t.tgenabled = 'D' AS disabled,
+                   \(unescaped: replaceable) AS replaceable
             FROM pg_trigger t
             JOIN pg_class c ON c.oid = t.tgrelid
             JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -3192,22 +3214,75 @@ actor DatabaseClient: PostgresClientProtocol {
               AND n.nspname = \(schema) AND c.relname = \(table)
             ORDER BY t.tgname
             """
-        var result: [TriggerInfo] = []
-        let rows = try await client.query(query)
-        for try await row in rows {
-            let ra = PostgresRandomAccessRow(row)
-            let name = try ra["name"].decode(String.self)
-            let timing = try ra["timing"].decode(String.self)
-            let event = try ra["event"].decode(String.self)
-            let action = try ra["action"].decode(String.self)
-            let disabled = try ra["disabled"].decode(Bool.self)
-            result.append(TriggerInfo(
-                schema: schema, table: table, name: name,
-                timing: timing, event: event,
-                actionStatement: action, isDisabled: disabled
-            ))
+        return try await Self.withCatalogSession(client: client) { connection in
+            var result: [TriggerInfo] = []
+            let rows = try await connection.query(query, logger: connection.logger)
+            for try await row in rows {
+                let ra = PostgresRandomAccessRow(row)
+                let name = try ra["name"].decode(String.self)
+                let timing = try ra["timing"].decode(String.self)
+                let event = try ra["event"].decode(String.self)
+                let action = try ra["action"].decode(String.self)
+                let disabled = try ra["disabled"].decode(Bool.self)
+                result.append(TriggerInfo(
+                    schema: schema, table: table, name: name,
+                    timing: timing, event: event,
+                    actionStatement: action, isDisabled: disabled,
+                    canReplace: try ra["replaceable"].decode(Bool.self)
+                ))
+            }
+            return result
         }
-        return result
+    }
+
+    func replaceTrigger(_ trigger: TriggerInfo, inDatabase database: String, definition: String) async throws {
+        guard let client else { throw AppError.notConnected }
+        guard trigger.canReplace, definition.hasPrefix("CREATE TRIGGER ") else {
+            throw AppError.validationFailed(["Edit the existing CREATE TRIGGER statement."])
+        }
+        let relation = "\(quoteIdent(trigger.schema)).\(quoteIdent(trigger.table))"
+        let replaceSQL = "CREATE OR REPLACE TRIGGER " + definition.dropFirst("CREATE TRIGGER ".count)
+        let lookup: PostgresQuery = """
+            SELECT pg_get_triggerdef(t.oid, true), t.tgenabled::text,
+                   t.xmin::text, t.oid::text
+            FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = \(trigger.schema) AND c.relname = \(trigger.table)
+              AND t.tgname = \(trigger.name) AND NOT t.tgisinternal
+              AND t.tgconstraint = 0 AND t.tgparentid = 0
+            """
+        do {
+            try await Self.withCatalogSession(client: client) { connection in
+                func snapshot() async throws -> (String, String, String, String) {
+                    for try await row in try await connection.query(lookup, logger: connection.logger) {
+                        return try row.decode((String, String, String, String).self)
+                    }
+                    throw AppError.validationFailed(["The trigger is no longer editable. Reload the table."])
+                }
+                let current = try await Self.firstString(connection.query("SELECT current_database()", logger: connection.logger))
+                guard current == database else { throw AppError.validationFailed(["The database changed. Reopen the trigger."]) }
+                try await connection.query("SET LOCAL lock_timeout = '5s'", logger: connection.logger)
+                try await connection.query(PostgresQuery(unsafeSQL: "LOCK TABLE \(relation) IN SHARE ROW EXCLUSIVE MODE"), logger: connection.logger)
+                let before = try await snapshot()
+                guard before.0 == trigger.actionStatement else {
+                    throw AppError.validationFailed(["The trigger changed on the server. Copy your draft and reload."])
+                }
+                try await connection.query("SET LOCAL search_path TO DEFAULT", logger: connection.logger)
+                for try await _ in try await connection.query(PostgresQuery(unsafeSQL: replaceSQL), logger: connection.logger) {}
+                try await connection.query("SET LOCAL search_path = pg_catalog, pg_temp", logger: connection.logger)
+                let after = try await snapshot()
+                guard before.3 == after.3, before.2 != after.2 else {
+                    throw AppError.validationFailed(["Keep the trigger name and target table unchanged."])
+                }
+                if before.1 != after.1 {
+                    let modes = ["D": "DISABLE", "O": "ENABLE", "R": "ENABLE REPLICA", "A": "ENABLE ALWAYS"]
+                    guard let mode = modes[before.1] else { throw AppError.queryFailed("Unknown trigger mode.") }
+                    try await connection.query(PostgresQuery(unsafeSQL: "ALTER TABLE ONLY \(relation) \(mode) TRIGGER \(quoteIdent(trigger.name))"), logger: connection.logger)
+                }
+            }
+        } catch let error as PSQLError {
+            throw AppError.queryFailed(Self.formatPSQLError(error))
+        }
     }
 
     func listPartitions(schema: String, table: String) async throws -> [DBObject] {

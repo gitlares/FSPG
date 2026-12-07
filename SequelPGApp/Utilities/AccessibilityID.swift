@@ -91,7 +91,7 @@ enum A11yID {
         static let grid = "content.grid"
         static let insertRow = "content.insertRow"
         static let deleteRow = "content.deleteRow"
-        static let toggleFilter = "content.toggleFilter"
+        static let refresh = "content.refresh"
         static let previousPage = "content.previousPage"
         static let nextPage = "content.nextPage"
         static let approximateRowCount = "content.approximateRowCount"

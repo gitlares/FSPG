@@ -14,21 +14,45 @@ struct ContentFilter: Identifiable {
     var column: String = ""    // empty = "Any Column"
     var op: FilterOperator = .contains
     var value: String = ""
+
+    var upperValue: String = ""
+
+    var hasIncompleteOperands: Bool {
+        if op == .between {
+            return [value, upperValue].contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        if op == .inList || op == .notInOrNull {
+            return value.components(separatedBy: ",").contains { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        return false
+    }
+
+    mutating func clear() {
+        column = ""
+        op = .contains
+        value = ""
+        upperValue = ""
+    }
 }
 
 /// Filter comparison operators.
 enum FilterOperator: String, CaseIterable {
+    case equals = "="
+    case notEquals = "≠"
+    case greaterThan = ">"
+    case lessThan = "<"
+    case greaterOrEqual = "≥"
+    case lessOrEqual = "≤"
+    case inList = "IN"
+    case notInOrNull = "NOT IN … OR NULL"
+    case like = "LIKE"
+    case ilike = "ILIKE"
+    case between = "BETWEEN"
+    case isNull = "IS NULL"
+    case isNotNull = "IS NOT NULL"
     case contains = "contains"
-    case equals = "equals"
-    case notEquals = "not equals"
-    case greaterThan = "greater than"
-    case lessThan = "less than"
-    case greaterOrEqual = ">="
-    case lessOrEqual = "<="
     case startsWith = "starts with"
     case endsWith = "ends with"
-    case isNull = "is null"
-    case isNotNull = "is not null"
 
     /// Whether this operator needs a value text field.
     var needsValue: Bool {
@@ -65,7 +89,7 @@ enum FilterOperator: String, CaseIterable {
     var partitions: [DBObject] = []
 
     // Filter state
-    var showFilterBar = false
+    var filterFocusRequest = 0
     var filters: [ContentFilter] = [ContentFilter()]
     var activeFilterSQL: String?
 
@@ -121,7 +145,6 @@ enum FilterOperator: String, CaseIterable {
         deleteConfirmationRowIndex = defaults.deleteConfirmationRowIndex
         isInsertingRow = defaults.isInsertingRow
         newRowValues = defaults.newRowValues
-        showFilterBar = defaults.showFilterBar
         filters = [ContentFilter()]
         activeFilterSQL = defaults.activeFilterSQL
         indexes = []
@@ -148,7 +171,6 @@ enum FilterOperator: String, CaseIterable {
         let deleteConfirmationRowIndex: Int? = nil
         let isInsertingRow = false
         let newRowValues: [String: String] = [:]
-        let showFilterBar = false
         let activeFilterSQL: String? = nil
     }
 

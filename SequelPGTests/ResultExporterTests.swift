@@ -2,10 +2,27 @@ import XCTest
 @testable import SequelPG
 
 final class ResultExporterTests: XCTestCase {
+    private func export(_ format: ResultExportFormat, columns: [String], rows: [[CellValue]]) throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("previous contents".utf8).write(to: url)
+        try ResultExporter.write(columns: columns, rows: rows, format: format, to: url)
+        return try Data(contentsOf: url)
+    }
+
+    func testMultipleBuffersPreserveRowOrderAndUnicode() throws {
+        let values = (0..<4000).map { "México, \($0) 🚲" }
+        let rows = values.map { [CellValue.text($0)] }
+        let csv = try export(.csv, columns: ["name"], rows: rows)
+        XCTAssertEqual(String(decoding: csv, as: UTF8.self), "name\n" + values.map { "\"\($0)\"\n" }.joined())
+        let json = try decode(export(.json, columns: ["name"], rows: rows))
+        XCTAssertEqual(json.compactMap { $0["name"] as? String }, values)
+    }
+
     // MARK: - CSV
 
-    func testCSVSimpleRows() {
-        let data = ResultExporter.csvData(
+    func testCSVSimpleRows() throws {
+        let data = try export(.csv,
             columns: ["id", "name"],
             rows: [
                 [.text("1"), .text("alice")],
@@ -15,8 +32,8 @@ final class ResultExporterTests: XCTestCase {
         XCTAssertEqual(String(data: data, encoding: .utf8), "id,name\n1,alice\n2,bob\n")
     }
 
-    func testCSVQuotesFieldsWithCommaQuoteAndNewline() {
-        let data = ResultExporter.csvData(
+    func testCSVQuotesFieldsWithCommaQuoteAndNewline() throws {
+        let data = try export(.csv,
             columns: ["a"],
             rows: [
                 [.text("has,comma")],
@@ -30,21 +47,21 @@ final class ResultExporterTests: XCTestCase {
         )
     }
 
-    func testCSVQuotesHeaderWhenNeeded() {
-        let data = ResultExporter.csvData(columns: ["weird,col"], rows: [])
+    func testCSVQuotesHeaderWhenNeeded() throws {
+        let data = try export(.csv, columns: ["weird,col"], rows: [])
         XCTAssertEqual(String(data: data, encoding: .utf8), "\"weird,col\"\n")
     }
 
-    func testCSVNullBecomesEmptyField() {
-        let data = ResultExporter.csvData(
+    func testCSVNullBecomesEmptyField() throws {
+        let data = try export(.csv,
             columns: ["a", "b", "c"],
             rows: [[.text("x"), .null, .text("z")]]
         )
         XCTAssertEqual(String(data: data, encoding: .utf8), "a,b,c\nx,,z\n")
     }
 
-    func testCSVEmptyResultIsHeaderOnly() {
-        let data = ResultExporter.csvData(columns: ["only"], rows: [])
+    func testCSVEmptyResultIsHeaderOnly() throws {
+        let data = try export(.csv, columns: ["only"], rows: [])
         XCTAssertEqual(String(data: data, encoding: .utf8), "only\n")
     }
 
@@ -56,7 +73,7 @@ final class ResultExporterTests: XCTestCase {
     }
 
     func testJSONRowsAreObjectsKeyedByColumn() throws {
-        let data = try ResultExporter.jsonData(
+        let data = try export(.json,
             columns: ["id", "name"],
             rows: [
                 [.text("1"), .text("alice")],
@@ -71,7 +88,7 @@ final class ResultExporterTests: XCTestCase {
     }
 
     func testJSONNullCellEncodesAsNull() throws {
-        let data = try ResultExporter.jsonData(
+        let data = try export(.json,
             columns: ["a", "b"],
             rows: [[.null, .text("x")]]
         )
@@ -82,13 +99,13 @@ final class ResultExporterTests: XCTestCase {
     }
 
     func testJSONEmptyResultIsEmptyArray() throws {
-        let data = try ResultExporter.jsonData(columns: ["a"], rows: [])
+        let data = try export(.json, columns: ["a"], rows: [])
         XCTAssertEqual(try decode(data).count, 0)
     }
 
     func testJSONEscapesSpecialCharacters() throws {
         let nasty = "line1\nline2 \"quoted\" \\backslash"
-        let data = try ResultExporter.jsonData(columns: ["v"], rows: [[.text(nasty)]])
+        let data = try export(.json, columns: ["v"], rows: [[.text(nasty)]])
         let objects = try decode(data)
         XCTAssertEqual(objects[0]["v"] as? String, nasty)
     }
@@ -103,7 +120,7 @@ final class ResultExporterTests: XCTestCase {
     }
 
     func testJSONDuplicateColumnsKeepAllCells() throws {
-        let data = try ResultExporter.jsonData(
+        let data = try export(.json,
             columns: ["id", "id"],
             rows: [[.text("left"), .text("right")]]
         )

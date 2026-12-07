@@ -36,6 +36,21 @@ struct QueryResult: Sendable {
     var rowCount: Int { rows.count }
     var columnCount: Int { columns.count }
 
+    /// Up to 12 object tabs can be open. Bound each inactive page to roughly
+    /// 2 MiB of cell storage, stopping the scan as soon as it exceeds budget.
+    var fitsInactiveTabCache: Bool {
+        var remaining = 2 * 1024 * 1024
+        for row in rows {
+            remaining -= row.count * MemoryLayout<CellValue>.stride
+            for case let .text(text) in row {
+                remaining -= text.utf8.count
+                if remaining < 0 { return false }
+            }
+            if remaining < 0 { return false }
+        }
+        return true
+    }
+
     /// Returns a copy with the cell at the given position replaced. The result
     /// gets a fresh `revision` so downstream observers (the AppKit grid) can
     /// tell this apart from the pre-edit value without diffing every row.

@@ -164,6 +164,17 @@ struct NavigatorView: View {
 
     private var bottomBar: some View {
         HStack(spacing: 6) {
+            Button {
+                Task { await appVM.refreshNavigator() }
+            } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(.borderless)
+            .disabled(appVM.isSwitchingDatabase)
+            .help("Refresh schemas and structure in the connected database (⌘R)")
+            .accessibilityLabel("Refresh database structure")
+            .accessibilityIdentifier(A11yID.Workspace.refresh)
+
             Spacer(minLength: 0)
 
             Menu {
@@ -190,8 +201,6 @@ struct NavigatorView: View {
                     get: { navigatorVM.complexity == .advanced },
                     set: { navigatorVM.complexity = $0 ? .advanced : .simple }
                 ))
-                Divider()
-                Button("Refresh") { Task { await appVM.refreshNavigator() } }
             } label: {
                 Image(systemName: "ellipsis.circle")
             }

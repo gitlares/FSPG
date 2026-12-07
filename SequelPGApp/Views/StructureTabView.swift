@@ -9,6 +9,7 @@ struct StructureTabView: View {
     @Environment(TableViewModel.self) var tableVM
     @Environment(NavigatorViewModel.self) var navigatorVM
 
+    @State private var typePickerColumn: String?
     @State private var selectedColumnId: String?
     @State private var showAddColumn = false
     @State private var showCreateIndex = false
@@ -17,19 +18,32 @@ struct StructureTabView: View {
     @State private var dropConfirmConstraint: ConstraintInfo?
     @State private var dropConfirmTrigger: TriggerInfo?
 
-    // Inline editing state
-    @State private var editingField: ColumnEdit?
-    @State private var editingText: String = ""
-    @FocusState private var focusedEditID: UUID?
+    @State private var editTrigger: TriggerInfo?
+    @State private var triggerDatabase = ""
+    @State private var triggerDraft = ""
+    @State private var triggerError: String?
+    @State private var savingTrigger = false
+    @State private var savedTriggerID: String?
 
-    private enum EditableField {
-        case name, type, defaultValue
+    private enum MetadataSection: String, CaseIterable {
+        case indexes = "Indexes", constraints = "Constraints", triggers = "Triggers", partitions = "Partitions"
     }
 
-    private struct ColumnEdit {
+    @State private var metadataSection = MetadataSection.indexes
+    @State private var selectedIndexID: IndexInfo.ID?
+    private let cellFont = Font.system(size: 12, weight: .regular, design: .monospaced)
+
+    // Inline editing state
+    @State private var editingField: CellEdit?
+
+    private enum EditableField {
+        case name, defaultValue, indexName
+    }
+
+    private struct CellEdit {
         let id = UUID()
         let tabID: UUID?
-        let columnID: String
+        let rowID: String
         let field: EditableField
     }
 
@@ -42,22 +56,18 @@ struct StructureTabView: View {
             if let obj = navigatorVM.selectedObject, !tableVM.columns.isEmpty {
                 header(for: obj)
                 Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        columnsSection
-                        if isTable {
-                            indexesSection
-                            constraintsSection
-                            triggersSection
-                            if !tableVM.partitions.isEmpty {
-                                partitionsSection
-                            }
-                        }
-                    }
-                    .padding(20)
-                }
                 if isTable {
-                    bottomBar
+                    VSplitView {
+                        VStack(spacing: 0) {
+                            columnsSection
+                            bottomBar
+                        }
+                        .frame(minHeight: 145, idealHeight: 340)
+                        metadataPanel
+                            .frame(minHeight: 100, idealHeight: 180)
+                    }
+                } else {
+                    columnsSection
                 }
             } else if appVM.isLoadingStructure {
                 ProgressView("Loading Structure…")
@@ -78,16 +88,28 @@ struct StructureTabView: View {
                 }
             }
         }
+        .disabled(appVM.structureChangeStatus == .applying)
         .background(Theme.bg)
-        .onChange(of: appVM.activeTabId) { _, _ in cancelFieldEdit() }
+        .onChange(of: appVM.activeTabId) { _, _ in
+            cancelFieldEdit()
+            typePickerColumn = nil
+            selectedColumnId = nil
+            selectedIndexID = nil
+        }
         .onChange(of: selectedColumnId) { _, selection in
-            if let edit = editingField, edit.columnID != selection {
+            if let edit = editingField, edit.field != .indexName, edit.rowID != selection {
                 cancelFieldEdit(edit.id)
             }
         }
+        .onChange(of: selectedIndexID) { _, selection in
+            if let edit = editingField, edit.field == .indexName, edit.rowID != selection {
+                cancelFieldEdit(edit.id)
+            }
+        }
+        .onChange(of: metadataSection) { _, _ in cancelFieldEdit() }
         .sheet(isPresented: $showAddColumn) {
-            AddColumnSheet { name, dataType, nullable, defaultValue in
-                Task { await appVM.addColumn(name: name, dataType: dataType, nullable: nullable, defaultValue: defaultValue) }
+            AddColumnSheet { name, dataType, nullable, defaultValue, catalog in
+                Task { await appVM.addColumn(name: name, dataType: dataType, nullable: nullable, defaultValue: defaultValue, catalogType: catalog) }
             }
         }
         .sheet(isPresented: $showCreateIndex) {
@@ -144,6 +166,12 @@ struct StructureTabView: View {
         } message: {
             Text("Constraint \u{201C}\(dropConfirmConstraint?.name ?? "")\u{201D} will be dropped.")
         }
+        .sheet(item: $editTrigger) { trigger in
+            DefinitionEditorSheet(title: "Edit Trigger", subtitle: triggerDatabase + " · " + trigger.schema + "." + trigger.table + " · " + trigger.name,
+                                  database: triggerDatabase, original: trigger.actionStatement, draft: $triggerDraft,
+                                  saving: savingTrigger, saveError: triggerError, cancel: { editTrigger = nil },
+                                  save: { await saveTrigger(trigger) })
+        }
         .alert("Drop Trigger?", isPresented: .init(
             get: { dropConfirmTrigger != nil },
             set: { if !$0 { dropConfirmTrigger = nil } }
@@ -198,12 +226,27 @@ struct StructureTabView: View {
     private var columnsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader("Columns", count: tableVM.columns.count) {
-                if isTable {
+                if appVM.structureChangeTab == appVM.activeTabId, let status = appVM.structureChangeStatus {
+                    HStack(spacing: 5) {
+                        switch status {
+                        case .applying:
+                            ProgressView().controlSize(.small)
+                            Text("Applying change…")
+                        case .applied: Label("Change applied", systemImage: "checkmark.circle")
+                        case .failed: Label("Change failed", systemImage: "exclamationmark.circle")
+                        case .refreshFailed: Text("Applied · refresh failed")
+                        }
+                    }
+                    .font(.caption)
+                    .accessibilityElement(children: .combine)
+                } else if isTable {
                     Text("Double-click to edit · Return to save · Esc to cancel")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
+            .padding(.horizontal, 10)
+            .padding(.top, 6)
             Table(tableVM.columns, selection: $selectedColumnId) {
                 TableColumn("#") { col in
                     Text("\(col.ordinalPosition)")
@@ -226,8 +269,33 @@ struct StructureTabView: View {
                 .width(min: 120, ideal: 200)
 
                 TableColumn("Type") { col in
-                    editableCell(column: col, field: .type, value: col.formattedDataType)
-                        .help(col.formattedDataType)
+                    if isTable {
+                        Button {
+                            cancelFieldEdit()
+                            selectedColumnId = col.id
+                            typePickerColumn = col.id
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(col.formattedDataType).font(cellFont).lineLimit(1)
+                                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Choose type for " + col.name)
+                        .help("Choose a PostgreSQL type")
+                        .popover(isPresented: Binding(get: { typePickerColumn == col.id }, set: { if !$0 { typePickerColumn = nil } })) {
+                            StructureTypePicker(current: col.formattedDataType, load: appVM.columnTypeCatalog) { type, custom in
+                                let tab = appVM.activeTabId
+                                typePickerColumn = nil
+                                Task {
+                                    guard appVM.activeTabId == tab else { return }
+                                    await appVM.changeColumnType(columnName: col.name, newType: type, catalogType: custom)
+                                }
+                            }
+                        }
+                    } else {
+                        Text(col.formattedDataType).font(cellFont)
+                    }
                 }
                 .width(min: 100, ideal: 150)
 
@@ -267,10 +335,8 @@ struct StructureTabView: View {
                 }
                 .width(min: 50, ideal: 60, max: 80)
             }
+            .font(cellFont)
             .tableStyle(.bordered(alternatesRowBackgrounds: true))
-            // Give the nested table a bounded viewport so selection changes
-            // do not make the surrounding scroll view remeasure its rows.
-            .frame(height: CGFloat(min(max(120 + tableVM.columns.count * 24, 160), 600)))
             .contextMenu(forSelectionType: String.self) { ids in
                 if isTable, let id = ids.first, let col = tableVM.columns.first(where: { $0.id == id }) {
                     Button("Drop Column \u{201C}\(col.name)\u{201D}…", role: .destructive) {
@@ -283,47 +349,121 @@ struct StructureTabView: View {
 
     // MARK: - Indexes
 
-    private var indexesSection: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            SectionHeader("Indexes", count: tableVM.indexes.count) {
-                Button {
-                    showCreateIndex = true
-                } label: {
-                    Label("New Index", systemImage: "plus")
-                }
-                .controlSize(.small)
-                .help("Create a new index on this table")
+    private func sectionLabel(_ section: MetadataSection) -> String {
+        let count: Int
+        switch section {
+        case .indexes: count = tableVM.indexes.count
+        case .constraints: count = tableVM.constraints.count
+        case .triggers: count = tableVM.triggers.count
+        case .partitions: count = tableVM.partitions.count
+        }
+        return "\(section.rawValue) (\(count))"
+    }
+
+    private func sectionPicker(_ sections: [MetadataSection]) -> some View {
+        Picker("Table details", selection: $metadataSection) {
+            ForEach(sections, id: \.self) { section in
+                Text(sectionLabel(section)).tag(section)
             }
-            if tableVM.indexes.isEmpty {
-                emptyNote("No indexes.")
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(tableVM.indexes) { idx in
-                        indexRow(idx)
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .fixedSize()
+    }
+
+    private var metadataPanel: some View {
+        VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                sectionPicker(MetadataSection.allCases)
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 2) {
+                    GridRow { sectionButton(.indexes); sectionButton(.constraints) }
+                    GridRow { sectionButton(.triggers); sectionButton(.partitions) }
+                }
+            }
+            .controlSize(.small)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.bar)
+            Divider()
+            if metadataSection == .indexes {
+                Table(tableVM.indexes, selection: $selectedIndexID) {
+                    TableColumn("Name") { index in
+                        editorCell(rowID: index.id, field: .indexName, value: index.name,
+                                   select: { selectedIndexID = index.id }) { name in
+                            await appVM.renameIndex(index, to: name)
+                            if selectedIndexID == index.id,
+                               let renamed = tableVM.indexes.first(where: { $0.name == name && $0.table == index.table && $0.schema == index.schema }) {
+                                selectedIndexID = renamed.id
+                            }
+                        }
+                        .help("Double-click to rename index")
                     }
+                    .width(min: 160, ideal: 260)
+                    TableColumn("Columns") { Text($0.columns.joined(separator: ", ")) }
+                    TableColumn("Method") { Text($0.method) }
+                    .width(min: 65, ideal: 85, max: 110)
+                    TableColumn("Attributes") { index in
+                        Text([index.isPrimary ? "Primary" : (index.isUnique ? "Unique" : ""), index.isPartial ? "Partial" : ""]
+                            .filter { !$0.isEmpty }.joined(separator: ", "))
+                    }
+                }
+                .font(cellFont)
+                .tableStyle(.bordered(alternatesRowBackgrounds: true))
+                .overlay {
+                    if tableVM.indexes.isEmpty { emptyNote("No indexes.") }
+                }
+                if let index = tableVM.indexes.first(where: { $0.id == selectedIndexID }) {
+                    Divider()
+                    ScrollView(.horizontal) {
+                        Text(index.definition)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .fixedSize()
+                            .padding(6)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                BottomBar {
+                    Button { showCreateIndex = true } label: { Image(systemName: "plus") }
+                        .help("Create a new index")
+                        .accessibilityLabel("New Index")
+                    let selected = tableVM.indexes.first { $0.id == selectedIndexID }
+                    Button { dropConfirmIndex = selected } label: { Image(systemName: "minus") }
+                        .disabled(selected?.isPrimary != false)
+                        .help("Drop the selected index")
+                        .accessibilityLabel("Drop index")
+                    Spacer()
+                    if let index = tableVM.indexes.first(where: { $0.id == selectedIndexID }) {
+                        Button("Copy SQL") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(index.definition, forType: .string)
+                        }
+                    }
+                }
+                .buttonStyle(.borderless)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading) {
+                        switch metadataSection {
+                        case .constraints: constraintsSection
+                        case .triggers: triggersSection
+                        case .partitions: partitionsSection
+                        case .indexes: EmptyView()
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func indexRow(_ idx: IndexInfo) -> some View {
-        detailRow(
-            icon: idx.isPrimary ? "key.fill" : (idx.isUnique ? "lock.fill" : "list.number"),
-            iconColor: idx.isPrimary || idx.isUnique ? Theme.amber : .secondary,
-            title: idx.name,
-            subtitle: idx.columns.joined(separator: ", "),
-            tags: {
-                Tag(idx.method, color: Theme.blue)
-                if idx.isPrimary { Tag("primary", color: Theme.amber) } else if idx.isUnique { Tag("unique", color: Theme.amber) }
-                if idx.isPartial { Tag("partial", color: Theme.mauve) }
-            },
-            trailing: {
-                if !idx.isPrimary {
-                    dropButton("Drop index") { dropConfirmIndex = idx }
-                }
-            }
-        )
+    private func sectionButton(_ section: MetadataSection) -> some View {
+        Button(sectionLabel(section)) { metadataSection = section }
+            .buttonStyle(.borderless)
+            .foregroundStyle(metadataSection == section ? Color.accentColor : .secondary)
+            .accessibilityAddTraits(metadataSection == section ? .isSelected : [])
     }
 
     // MARK: - Constraints
@@ -334,7 +474,7 @@ struct StructureTabView: View {
             if tableVM.constraints.isEmpty {
                 emptyNote("No constraints.")
             } else {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(tableVM.constraints) { c in
                         detailRow(
                             icon: constraintIcon(c.kind),
@@ -362,7 +502,7 @@ struct StructureTabView: View {
             if tableVM.triggers.isEmpty {
                 emptyNote("No triggers.")
             } else {
-                VStack(spacing: 0) {
+                LazyVStack(spacing: 0) {
                     ForEach(tableVM.triggers) { t in
                         detailRow(
                             icon: t.isDisabled ? "bolt.slash" : "bolt.fill",
@@ -375,6 +515,20 @@ struct StructureTabView: View {
                                 if t.isDisabled { Tag("disabled", color: .secondary) }
                             },
                             trailing: {
+                                if savedTriggerID == t.id { Image(systemName: "checkmark.circle").help("Trigger saved") }
+                                Button {
+                                    triggerDatabase = navigatorVM.connectedDatabase
+                                    triggerDraft = t.actionStatement
+                                    triggerError = nil
+                                    savedTriggerID = nil
+                                    editTrigger = t
+                                } label: {
+                                    Label("Edit Trigger", systemImage: "pencil")
+                                }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .disabled(!t.canReplace)
+                                .help(t.canReplace ? "Edit trigger definition" : "Editing requires an ordinary trigger on its owning table and PostgreSQL 14 or later.")
                                 Button {
                                     Task { await appVM.setTriggerEnabled(t, enabled: t.isDisabled) }
                                 } label: {
@@ -391,12 +545,35 @@ struct StructureTabView: View {
         }
     }
 
+    private func saveTrigger(_ trigger: TriggerInfo) async {
+        guard !savingTrigger else { return }
+        savingTrigger = true
+        defer { savingTrigger = false }
+        do {
+            try await appVM.dbClient.replaceTrigger(trigger, inDatabase: triggerDatabase, definition: triggerDraft)
+        } catch {
+            triggerError = error.localizedDescription
+            return
+        }
+        editTrigger = nil
+        do {
+            let updated = try await appVM.dbClient.listTriggers(schema: trigger.schema, table: trigger.table)
+            if navigatorVM.connectedDatabase == triggerDatabase, navigatorVM.selectedObject?.schema == trigger.schema,
+               navigatorVM.selectedObject?.name == trigger.table {
+                tableVM.triggers = updated
+                savedTriggerID = trigger.id
+            }
+        } catch {
+            appVM.errorMessage = "Trigger saved. Could not reload triggers: " + error.localizedDescription
+        }
+    }
+
     // MARK: - Partitions
 
     private var partitionsSection: some View {
         VStack(alignment: .leading, spacing: 4) {
             SectionHeader("Partitions", count: tableVM.partitions.count)
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(tableVM.partitions) { p in
                     detailRow(
                         icon: "rectangle.split.3x1",
@@ -523,57 +700,45 @@ struct StructureTabView: View {
     private func editableCell(
         column: ColumnInfo, field: EditableField, value: String, displayValue: String? = nil
     ) -> some View {
-        if isTable,
-           let edit = editingField,
-           edit.columnID == column.id,
-           edit.field == field {
-            TextField("", text: $editingText)
-                .textFieldStyle(.plain)
-                .font(.system(.body, design: .monospaced))
-                .focused($focusedEditID, equals: edit.id)
-                .onSubmit { commitFieldEdit(edit, column: column, originalValue: value) }
-                .onExitCommand { cancelFieldEdit(edit.id) }
-                .id(edit.id)
-                .task {
-                    await Task.yield()
-                    if editingField?.id == edit.id {
-                        focusedEditID = edit.id
-                    }
-                }
-        } else {
-            Text(displayValue ?? (value.isEmpty ? "—" : value))
-                .font(.system(.body, design: .monospaced))
-                .foregroundStyle(value.isEmpty ? .tertiary : .primary)
-                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) { beginFieldEdit(column: column, field: field, value: value) }
+        editorCell(rowID: column.id, field: field, value: value, displayValue: displayValue,
+                   select: { selectedColumnId = column.id }) { newValue in
+            switch field {
+            case .name: await appVM.renameColumn(oldName: column.name, newName: newValue)
+            case .defaultValue: await appVM.changeColumnDefault(columnName: column.name, newDefault: newValue)
+            case .indexName: break
+            }
         }
     }
 
-    private func beginFieldEdit(column: ColumnInfo, field: EditableField, value: String) {
-        guard isTable else { return }
-        selectedColumnId = column.id
-        editingField = ColumnEdit(tabID: appVM.activeTabId, columnID: column.id, field: field)
-        editingText = value
-    }
-
-    private func commitFieldEdit(_ edit: ColumnEdit, column: ColumnInfo, originalValue: String) {
-        guard editingField?.id == edit.id, edit.tabID == appVM.activeTabId,
-              let object = navigatorVM.selectedObject else { return }
-        let newValue = editingText.trimmingCharacters(in: .whitespacesAndNewlines)
-        cancelFieldEdit(edit.id)
-
-        guard newValue != originalValue, !newValue.isEmpty || edit.field == .defaultValue else { return }
-        Task {
-            guard edit.tabID == appVM.activeTabId, object == navigatorVM.selectedObject else { return }
-            switch edit.field {
-            case .name:
-                await appVM.renameColumn(oldName: column.name, newName: newValue)
-            case .type:
-                await appVM.changeColumnType(columnName: column.name, newType: newValue)
-            case .defaultValue:
-                await appVM.changeColumnDefault(columnName: column.name, newDefault: newValue)
-            }
+    @ViewBuilder
+    private func editorCell(rowID: String, field: EditableField, value: String, displayValue: String? = nil,
+                            select: @escaping () -> Void, save: @escaping (String) async -> Void) -> some View {
+        if isTable,
+           let edit = editingField,
+           edit.rowID == rowID,
+           edit.field == field {
+            StructureCellEditor(value: value, submit: { draft in
+                guard edit.id == editingField?.id, edit.tabID == appVM.activeTabId else { return }
+                let newValue = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                cancelFieldEdit(edit.id)
+                guard newValue != value, !newValue.isEmpty || field == .defaultValue else { return }
+                Task { @MainActor in
+                    guard edit.tabID == appVM.activeTabId else { return }
+                    await save(newValue)
+                }
+            }, cancel: { cancelFieldEdit(edit.id) })
+            .id(edit.id)
+        } else {
+            Text(displayValue ?? (value.isEmpty ? "—" : value))
+                .font(cellFont)
+                .foregroundStyle(value.isEmpty ? .tertiary : .primary)
+                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) {
+                    guard isTable else { return }
+                    select()
+                    editingField = CellEdit(tabID: appVM.activeTabId, rowID: rowID, field: field)
+                }
         }
     }
 
@@ -582,15 +747,136 @@ struct StructureTabView: View {
             return
         }
         editingField = nil
-        editingText = ""
-        focusedEditID = nil
+    }
+}
+
+private struct StructureTypePicker: View {
+    let current: String
+    let creating: Bool
+    let load: () async throws -> [DBObject]
+    let apply: (String, DBObject?) -> Void
+    @State private var search = ""
+    @State private var draft: String
+    @State private var custom: DBObject?
+    @State private var catalog: [DBObject] = []
+    @State private var catalogError: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(current: String, creating: Bool = false, load: @escaping () async throws -> [DBObject], apply: @escaping (String, DBObject?) -> Void) {
+        self.creating = creating
+        self.current = current
+        self.load = load
+        self.apply = apply
+        _draft = State(initialValue: current)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Search types", text: $search)
+                .textFieldStyle(.roundedBorder)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 2) {
+                    ForEach(PGTypeSuggestions.column.filter {
+                        (creating || ($0 != "serial" && $0 != "bigserial")) && (search.isEmpty || $0.localizedCaseInsensitiveContains(search))
+                    }, id: \.self) { type in
+                        option(type, object: nil)
+                    }
+                    ForEach(catalog.filter { search.isEmpty || ($0.schema + "." + $0.name).localizedCaseInsensitiveContains(search) }) { type in
+                        option(type.schema + "." + type.name, object: type)
+                    }
+                }
+            }
+            .frame(height: 165)
+            if let catalogError { Text(catalogError).font(.caption).foregroundStyle(.secondary) }
+            Divider()
+            TextField("Type and optional parameters", text: Binding(get: { draft }, set: { draft = $0; custom = nil }))
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(creating ? "Choose" : "Apply") { apply(draft, custom) }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled((custom == nil && !isValidTypeName(draft)) || draft == current)
+            }
+        }
+        .padding(12)
+        .frame(width: 288)
+        .task {
+            do { catalog = try await load() }
+            catch { if !Task.isCancelled { catalogError = error.localizedDescription } }
+        }
+    }
+
+    private func option(_ name: String, object: DBObject?) -> some View {
+        Button { draft = name; custom = object } label: {
+            HStack {
+                Text(name)
+                Spacer()
+                if name == draft { Image(systemName: "checkmark") }
+            }
+            .padding(.vertical, 3)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A field exists only for the cell being edited. Let AppKit keep the draft
+/// until Return, so typing does not invalidate the two tables.
+private struct StructureCellEditor: NSViewRepresentable {
+    let value: String
+    let submit: (String) -> Void
+    let cancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSTextField {
+        let field = Field(string: value)
+        field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.delegate = context.coordinator
+        return field
+    }
+
+    func updateNSView(_ field: NSTextField, context: Context) {
+        context.coordinator.editor = self
+    }
+
+    final class Field: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let window = self.window else { return }
+                window.makeFirstResponder(self)
+                self.selectText(nil)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var editor: StructureCellEditor
+        init(_ editor: StructureCellEditor) { self.editor = editor }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            switch command {
+            case #selector(NSResponder.insertNewline(_:)): editor.submit(textView.string)
+            case #selector(NSResponder.cancelOperation(_:)): editor.cancel()
+            default: return false
+            }
+            return true
+        }
     }
 }
 
 // MARK: - Add Column Sheet
 
 struct AddColumnSheet: View {
-    let onAdd: (String, String, Bool, String) -> Void
+    @Environment(AppViewModel.self) private var appVM
+    let onAdd: (String, String, Bool, String, DBObject?) -> Void
+    @State private var chooseType = false
+    @State private var catalogType: DBObject?
     @Environment(\.dismiss) private var dismiss
 
     @State private var name = ""
@@ -614,7 +900,17 @@ struct AddColumnSheet: View {
                 TextField("Name", text: $name)
                     .font(.system(.body, design: .monospaced))
                 LabeledContent("Type") {
-                    SuggestingTextField(label: "type", text: $dataType, suggestions: PGTypeSuggestions.column)
+                    Button { chooseType = true } label: {
+                        HStack { Text(dataType).font(.system(.body, design: .monospaced)); Image(systemName: "chevron.down") }
+                    }
+                    .accessibilityLabel("Choose column type")
+                    .popover(isPresented: $chooseType) {
+                        StructureTypePicker(current: dataType, creating: true, load: appVM.columnTypeCatalog) { type, custom in
+                            dataType = type
+                            catalogType = custom
+                            chooseType = false
+                        }
+                    }
                 }
                 Toggle("Allows NULL", isOn: $nullable)
                 TextField("Default", text: $defaultValue, prompt: Text("expression, e.g. now()"))
@@ -630,7 +926,7 @@ struct AddColumnSheet: View {
                     name.trimmingCharacters(in: .whitespaces),
                     dataType.trimmingCharacters(in: .whitespaces),
                     nullable,
-                    defaultValue.trimmingCharacters(in: .whitespaces)
+                    defaultValue.trimmingCharacters(in: .whitespaces), catalogType
                 )
                 dismiss()
             }

@@ -254,8 +254,7 @@ struct InspectorView: View {
     @ViewBuilder
     private func jsonPreview(value: CellValue) -> some View {
         nullOr(value) {
-            let preview = prettyJSONPreview(value.displayString, maxLines: 6)
-            Text(preview)
+            InspectorJSONPreview(raw: value.displayString)
                 .font(.system(.caption, design: .monospaced))
                 .lineLimit(6)
                 .padding(6)
@@ -328,29 +327,6 @@ struct InspectorView: View {
         }
     }
 
-    private func prettyJSONPreview(_ raw: String, maxLines: Int) -> String {
-        let key = JSONPreviewCache.Key(raw: raw, maxLines: maxLines)
-        if let cached = JSONPreviewCache.shared.get(key) {
-            return cached
-        }
-        let value: String
-        if let data = raw.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data),
-           let pretty = try? JSONSerialization.data(
-               withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]
-           ),
-           let str = String(data: pretty, encoding: .utf8)
-        {
-            let lines = str.components(separatedBy: "\n")
-            value = lines.count > maxLines
-                ? lines.prefix(maxLines).joined(separator: "\n") + "\n…"
-                : str
-        } else {
-            value = raw
-        }
-        JSONPreviewCache.shared.set(key, value: value)
-        return value
-    }
 }
 
 /// Identifiable wrapper so a column name can drive `.sheet(item:)`.
@@ -359,31 +335,36 @@ private struct EditingColumn: Identifiable {
     var id: String { name }
 }
 
-/// Pretty-printed JSON previews are expensive enough (parse + reserialize with
-/// sorted keys) that we memoize them by raw string + line limit. Bounded LRU
-/// keeps memory from growing unbounded during long sessions.
-@MainActor
-private final class JSONPreviewCache {
-    struct Key: Hashable {
-        let raw: String
-        let maxLines: Int
-    }
+private struct InspectorJSONPreview: View {
+    let raw: String
+    @State private var preview = "…"
 
-    static let shared = JSONPreviewCache()
-    private var storage: [Key: String] = [:]
-    private var order: [Key] = []
-    private let capacity = 128
-
-    func get(_ key: Key) -> String? { storage[key] }
-
-    func set(_ key: Key, value: String) {
-        if storage[key] == nil {
-            order.append(key)
-            if order.count > capacity {
-                let evict = order.removeFirst()
-                storage.removeValue(forKey: evict)
+    var body: some View {
+        Text(preview)
+            .task(id: raw) {
+                preview = "…"
+                if let formatted = await InspectorJSONFormatter.shared.preview(raw), !Task.isCancelled {
+                    preview = formatted
+                }
             }
+    }
+}
+
+/// Serialize expensive Foundation work outside MainActor. Scrolling cancels
+/// obsolete requests before they take a turn on this actor.
+actor InspectorJSONFormatter {
+    static let shared = InspectorJSONFormatter()
+
+    func preview(_ raw: String) -> String? {
+        guard !Task.isCancelled else { return nil }
+        guard let object = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) else { return raw }
+        guard !Task.isCancelled else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) else { return raw }
+        var lines = 0
+        for i in data.indices where data[i] == 10 {
+            lines += 1
+            if lines == 6 { return String(decoding: data[..<i], as: UTF8.self) + "\n…" }
         }
-        storage[key] = value
+        return String(decoding: data, as: UTF8.self)
     }
 }

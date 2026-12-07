@@ -229,10 +229,11 @@ struct CascadeDeleteBuilder {
     /// Writes a result grid to disk as CSV or JSON. Lives here (not in the
     /// View) so Views never do file I/O directly; failures surface through
     /// the standard `errorMessage` banner.
-    func exportResult(_ result: QueryResult, format: ResultExportFormat, to url: URL) {
+    func exportResult(_ result: QueryResult, format: ResultExportFormat, to url: URL) async {
         do {
-            let data = try ResultExporter.data(columns: result.columns, rows: result.rows, format: format)
-            try data.write(to: url, options: .atomic)
+            try await Task.detached(priority: .userInitiated) {
+                try ResultExporter.write(columns: result.columns, rows: result.rows, format: format, to: url)
+            }.value
             Log.app.info("Exported \(result.rowCount) rows as \(format.rawValue, privacy: .public) to \(url.path, privacy: .public)")
         } catch {
             errorMessage = "Export failed: \(error.localizedDescription)"
@@ -607,7 +608,6 @@ struct CascadeDeleteBuilder {
         var tab = ObjectTab(dbObject: object, pageSize: tableVM.pageSize)
         if let filters, !filters.isEmpty {
             tab.filters = filters
-            tab.showFilterBar = true
         }
         openingTabIDs.insert(tab.id)
         tabs.append(tab)
@@ -621,19 +621,18 @@ struct CascadeDeleteBuilder {
         tableVM.clear()
         tableVM.approximateRowCount = tab.approximateRowCount
         tableVM.filters = tab.filters
-        tableVM.showFilterBar = tab.showFilterBar
         tableVM.selectedObjectName = object.name
         if navigatorVM.selectedObject != object {
             navigatorVM.selectedObject = object
         }
         adjustSubTabForObjectType(object, isFirstOpen: isFirstOpen)
 
-        await loadObjectMetadata(object, tabID: tab.id, filters: filters)
+        await loadOpeningColumns(object, tabID: tab.id, filters: filters)
+        async let extras: Void = loadTableExtras(object, tabID: tab.id)
         openingTabIDs.remove(tab.id)
-        guard activeTabId == tab.id else { return }
-        await loadInitialContentIfNeeded()
-        guard activeTabId == tab.id else { return }
-        loadRowCountIfNeeded(for: tab.id, object: object)
+        if activeTabId == tab.id { await loadInitialContentIfNeeded() }
+        if activeTabId == tab.id { loadRowCountIfNeeded(for: tab.id, object: object) }
+        await extras
     }
 
     /// Restores the tab's cached state and resumes its count if needed.
@@ -710,7 +709,9 @@ struct CascadeDeleteBuilder {
         guard let activeTabId else { return }
         guard let idx = tabs.firstIndex(where: { $0.id == activeTabId }) else { return }
         var tab = tabs[idx]
-        tab.contentResult = tableVM.contentResult
+        // Retain navigation state for every tab. Refetch oversized pages when
+        // revisited so a few JSON-heavy tables cannot pin entire result sets.
+        tab.contentResult = tableVM.contentResult.flatMap { $0.fitsInactiveTabCache ? $0 : nil }
         tab.columns = tableVM.columns
         tab.constraints = tableVM.constraints
         tab.indexes = tableVM.indexes
@@ -724,7 +725,15 @@ struct CascadeDeleteBuilder {
         tab.filters = tableVM.filters
         tab.activeFilterSQL = tableVM.activeFilterSQL
         tab.selectedRowIndex = tableVM.selectedRowIndex
-        tab.showFilterBar = tableVM.showFilterBar
+        if let result = tableVM.contentResult {
+            tab.evictedRowIdentity = nil
+            if tab.contentResult == nil, let selected = tab.selectedRowIndex, result.rows.indices.contains(selected) {
+                let keys = Set(tab.columns.filter(\.isPrimaryKey).map(\.name))
+                tab.evictedRowIdentity = Dictionary(uniqueKeysWithValues: zip(result.columns, result.rows[selected])
+                    .filter { keys.isEmpty || keys.contains($0.0) })
+                tab.selectedRowIndex = nil
+            }
+        }
         tabs[idx] = tab
     }
 
@@ -742,8 +751,10 @@ struct CascadeDeleteBuilder {
         tableVM.sortAscending = tab.sortAscending
         tableVM.filters = tab.filters
         tableVM.activeFilterSQL = tab.activeFilterSQL
-        tableVM.selectedRowIndex = tab.selectedRowIndex
-        tableVM.showFilterBar = tab.showFilterBar
+        clearSelectedRow()
+        if let index = tab.selectedRowIndex, let result = tab.contentResult, result.rows.indices.contains(index) {
+            selectRow(index: index, columns: result.columns, values: result.rows[index])
+        }
         tableVM.selectedObjectName = tab.dbObject.name
         tableVM.selectedObjectColumnCount = tab.columns.count
         if navigatorVM.selectedObject != tab.dbObject {
@@ -788,10 +799,8 @@ struct CascadeDeleteBuilder {
         queryVM.invalidateSortCache()
     }
 
-    /// Loads columns and per-table extras for the opening tab's
-    /// object. Errors land in `errorMessage` rather than throwing so a single
-    /// missing catalog query doesn't abandon the whole open.
-    private func loadObjectMetadata(_ object: DBObject, tabID: UUID, filters: [ContentFilter]?) async {
+    /// Prepare the columns and FK filter before the first page can start.
+    private func loadOpeningColumns(_ object: DBObject, tabID: UUID, filters: [ContentFilter]?) async {
         do {
             let columns = try await dbClient.getColumns(
                 schema: object.schema,
@@ -807,26 +816,29 @@ struct CascadeDeleteBuilder {
                 tableVM.selectedObjectColumnCount = columns.count
                 if let filterSQL { tableVM.activeFilterSQL = filterSQL }
             }
+        } catch {
+            if activeTabId == tabID { errorMessage = error.localizedDescription }
+        }
+    }
 
-            // Fetch per-table extras only for tables / partitioned tables; views
-            // and other object types don't have these in a meaningful way.
-            if object.type == .table {
-                async let idx = dbClient.listIndexes(schema: object.schema, table: object.name)
-                async let cons = dbClient.listConstraints(schema: object.schema, table: object.name)
-                async let trg = dbClient.listTriggers(schema: object.schema, table: object.name)
-                async let parts = dbClient.listPartitions(schema: object.schema, table: object.name)
-                let (indexes, constraints, triggers, partitions) = try await (idx, cons, trg, parts)
-                guard let index = tabs.firstIndex(where: { $0.id == tabID }) else { return }
-                tabs[index].indexes = indexes
-                tabs[index].constraints = constraints
-                tabs[index].triggers = triggers
-                tabs[index].partitions = partitions
-                if activeTabId == tabID {
-                    tableVM.indexes = indexes
-                    tableVM.constraints = constraints
-                    tableVM.triggers = triggers
-                    tableVM.partitions = partitions
-                }
+    private func loadTableExtras(_ object: DBObject, tabID: UUID) async {
+        guard object.type == .table else { return }
+        do {
+            async let idx = dbClient.listIndexes(schema: object.schema, table: object.name)
+            async let cons = dbClient.listConstraints(schema: object.schema, table: object.name)
+            async let trg = dbClient.listTriggers(schema: object.schema, table: object.name)
+            async let parts = dbClient.listPartitions(schema: object.schema, table: object.name)
+            let (indexes, constraints, triggers, partitions) = try await (idx, cons, trg, parts)
+            guard let index = tabs.firstIndex(where: { $0.id == tabID }) else { return }
+            tabs[index].indexes = indexes
+            tabs[index].constraints = constraints
+            tabs[index].triggers = triggers
+            tabs[index].partitions = partitions
+            if activeTabId == tabID {
+                tableVM.indexes = indexes
+                tableVM.constraints = constraints
+                tableVM.triggers = triggers
+                tableVM.partitions = partitions
             }
         } catch {
             if activeTabId == tabID { errorMessage = error.localizedDescription }
@@ -886,7 +898,8 @@ struct CascadeDeleteBuilder {
             }
             if !isSwitchingDatabase, connectedProfile == profile,
                let tabID = activeTabId, let object = navigatorVM.selectedObject, object.type.hasQueryableContent {
-                await loadObjectMetadata(object, tabID: tabID, filters: nil)
+                await loadOpeningColumns(object, tabID: tabID, filters: nil)
+                await loadTableExtras(object, tabID: tabID)
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -1022,6 +1035,17 @@ struct CascadeDeleteBuilder {
             }
 
             tableVM.setContentResult(result)
+            if let tabIndex = tabs.firstIndex(where: { $0.id == activeTabId }),
+               let identity = tabs[tabIndex].evictedRowIdentity {
+                tabs[tabIndex].evictedRowIdentity = nil
+                let positions = result.columns.enumerated().compactMap { i, name in identity[name].map { (i, $0) } }
+                if !positions.isEmpty, positions.count == identity.count,
+                   let selected = result.rows.firstIndex(where: { row in
+                       positions.allSatisfy { row.indices.contains($0.0) && row[$0.0] == $0.1 }
+                   }) {
+                    selectRow(index: selected, columns: result.columns, values: result.rows[selected])
+                }
+            }
             tableVM.isLoadingContent = false
 
             queryHistoryVM.logQuery(
@@ -1276,6 +1300,7 @@ struct CascadeDeleteBuilder {
     }
 
     func applyContentFilters() {
+        guard !tableVM.filters.contains(where: \.hasIncompleteOperands) else { return }
         let conditions = validFilterConditions()
         guard !conditions.isEmpty else {
             clearContentFilters()
@@ -1290,7 +1315,12 @@ struct CascadeDeleteBuilder {
 
     func clearContentFilters() {
         tableVM.activeFilterSQL = nil
-        tableVM.filters = [ContentFilter()]
+        if let first = tableVM.filters.first {
+            tableVM.filters = [first]
+            tableVM.filters[0].clear()
+        } else {
+            tableVM.filters = [ContentFilter()]
+        }
         tableVM.currentPage = 0
         clearSelectedRow()
         reloadContentPage()
@@ -1350,60 +1380,46 @@ struct CascadeDeleteBuilder {
         return "WHERE " + conditions.joined(separator: "\n  AND ")
     }
 
-    /// Escapes a value for use inside a LIKE/ILIKE pattern. Backslash and
-    /// single-quote get doubled for the E'…' string literal; `%` and `_` are
-    /// escaped so they aren't interpreted as wildcards.
-    private static func escapeLikePattern(_ val: String) -> String {
-        val.replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "'", with: "''")
-            .replacingOccurrences(of: "%", with: "\\%")
-            .replacingOccurrences(of: "_", with: "\\_")
-    }
-
     private func buildFilterCondition(_ filter: ContentFilter, columns: [ColumnInfo]) -> String? {
-        let val = filter.value.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard !filter.column.isEmpty else {
-            return buildAnyColumnCondition(op: filter.op, value: val, columns: columns)
+        guard !filter.hasIncompleteOperands else { return nil }
+        let value = filter.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let literal = quoteLiteral(.text(value))
+        func condition(_ column: String, anyColumn: Bool) -> String {
+            let name = quoteIdent(column)
+            let text = name + "::text"
+            let operand = anyColumn ? text : name
+            switch filter.op {
+            case .equals: return "\(text) = \(literal)"
+            case .notEquals: return "\(text) <> \(literal)"
+            case .greaterThan: return "\(operand) > \(literal)"
+            case .lessThan: return "\(operand) < \(literal)"
+            case .greaterOrEqual: return "\(operand) >= \(literal)"
+            case .lessOrEqual: return "\(operand) <= \(literal)"
+            case .isNull: return "\(name) IS NULL"
+            case .isNotNull: return "\(name) IS NOT NULL"
+            case .like, .ilike: return "\(text) \(filter.op.rawValue) \(literal)"
+            case .between:
+                let upper = quoteLiteral(.text(filter.upperValue.trimmingCharacters(in: .whitespacesAndNewlines)))
+                return "\(operand) BETWEEN \(literal) AND \(upper)"
+            case .inList, .notInOrNull:
+                let list = value.components(separatedBy: ",").map {
+                    quoteLiteral(.text($0.trimmingCharacters(in: .whitespacesAndNewlines)))
+                }.joined(separator: ", ")
+                if filter.op == .inList { return "\(operand) IN (\(list))" }
+                return "(\(operand) NOT IN (\(list)) OR \(name) IS NULL)"
+            case .contains, .startsWith, .endsWith:
+                var pattern = value.replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "%", with: "\\%")
+                    .replacingOccurrences(of: "_", with: "\\_")
+                if filter.op != .startsWith { pattern = "%" + pattern }
+                if filter.op != .endsWith { pattern += "%" }
+                return "\(text) ILIKE \(quoteLiteral(.text(pattern)))"
+            }
         }
-
-        let col = quoteIdent(filter.column)
-        let escaped = Self.escapeLikePattern(val)
-
-        switch filter.op {
-        case .contains: return "\(col)::text ILIKE E'%\(escaped)%'"
-        case .equals: return "\(col)::text = \(quoteLiteral(.text(val)))"
-        case .notEquals: return "\(col)::text != \(quoteLiteral(.text(val)))"
-        case .greaterThan: return "\(col)::text > \(quoteLiteral(.text(val)))"
-        case .lessThan: return "\(col)::text < \(quoteLiteral(.text(val)))"
-        case .greaterOrEqual: return "\(col)::text >= \(quoteLiteral(.text(val)))"
-        case .lessOrEqual: return "\(col)::text <= \(quoteLiteral(.text(val)))"
-        case .startsWith: return "\(col)::text ILIKE E'\(escaped)%'"
-        case .endsWith: return "\(col)::text ILIKE E'%\(escaped)'"
-        case .isNull: return "\(col) IS NULL"
-        case .isNotNull: return "\(col) IS NOT NULL"
-        }
-    }
-
-    /// "Any Column" — search across all text-castable columns.
-    /// Note: casting every column to ::text forces a sequential scan on
-    /// the server; this is intentional for quick ad-hoc filtering but
-    /// won't use indexes.
-    private func buildAnyColumnCondition(op: FilterOperator, value: String, columns: [ColumnInfo]) -> String? {
-        guard op != .isNull, op != .isNotNull else { return nil }
-        let colExprs = columns.map { quoteIdent($0.name) + "::text" }
-        guard !colExprs.isEmpty else { return nil }
-
-        let parts: [String]
-        switch op {
-        case .equals:
-            parts = colExprs.map { "\($0) = \(quoteLiteral(.text(value)))" }
-        default:
-            // Every non-equals op for "Any Column" falls back to ILIKE %val%.
-            let likeVal = Self.escapeLikePattern(value)
-            parts = colExprs.map { "\($0) ILIKE E'%\(likeVal)%'" }
-        }
-        return "(" + parts.joined(separator: " OR ") + ")"
+        if !filter.column.isEmpty { return condition(filter.column, anyColumn: false) }
+        guard !columns.isEmpty else { return nil }
+        let joiner = filter.op == .notInOrNull || filter.op == .notEquals ? " AND " : " OR "
+        return "(" + columns.map { condition($0.name, anyColumn: true) }.joined(separator: joiner) + ")"
     }
 
     func toggleContentSort(column: String) {
@@ -1915,13 +1931,39 @@ struct CascadeDeleteBuilder {
 
     // MARK: - Schema Editing (ALTER TABLE)
 
-    func addColumn(name: String, dataType: String, nullable: Bool, defaultValue: String) async {
+    enum StructureChangeStatus {
+        case applying, applied, failed, refreshFailed
+    }
+    var structureChangeStatus: StructureChangeStatus?
+    private(set) var structureChangeTab: UUID?
+
+    func columnTypeCatalog() async throws -> [DBObject] {
+        let result = try await dbClient.runQuery("""
+            SELECT n.nspname, t.typname
+            FROM pg_catalog.pg_type t
+            JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+            LEFT JOIN pg_catalog.pg_class c ON c.oid = t.typrelid
+            WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+              AND t.typisdefined AND t.typtype IN ('b','c','d','e','r','m')
+              AND NOT EXISTS (SELECT FROM pg_catalog.pg_type e WHERE e.typarray = t.oid)
+              AND (t.typrelid = 0 OR c.relkind = 'c')
+              AND has_schema_privilege(n.oid, 'USAGE') AND has_type_privilege(t.oid, 'USAGE')
+            ORDER BY 1, 2
+            """, maxRows: Int.max, timeout: Self.defaultQueryTimeout)
+        return result.rows.compactMap { row in
+            guard row.count == 2, case let .text(schema) = row[0], case let .text(name) = row[1] else { return nil }
+            return DBObject(schema: schema, name: name, type: .type)
+        }
+    }
+
+    func addColumn(name: String, dataType: String, nullable: Bool, defaultValue: String, catalogType: DBObject? = nil) async {
         guard let object = navigatorVM.selectedObject else { return }
-        guard isValidTypeName(dataType) else {
+        let typeSQL = catalogType.map { quoteIdent($0.schema) + "." + quoteIdent($0.name) } ?? dataType
+        guard catalogType != nil || isValidTypeName(dataType) else {
             errorMessage = "Invalid data type: \(dataType)"
             return
         }
-        var sql = "ALTER TABLE \(quoteIdent(object.schema)).\(quoteIdent(object.name)) ADD COLUMN \(quoteIdent(name)) \(dataType)"
+        var sql = "ALTER TABLE \(quoteIdent(object.schema)).\(quoteIdent(object.name)) ADD COLUMN \(quoteIdent(name)) \(typeSQL)"
         if !nullable { sql += " NOT NULL" }
         if !defaultValue.isEmpty {
             guard isValidSQLExpression(defaultValue) else {
@@ -1945,13 +1987,14 @@ struct CascadeDeleteBuilder {
         await executeSchemaChange(sql, schema: object.schema, table: object.name)
     }
 
-    func changeColumnType(columnName: String, newType: String) async {
+    func changeColumnType(columnName: String, newType: String, catalogType: DBObject? = nil) async {
         guard let object = navigatorVM.selectedObject else { return }
-        guard isValidTypeName(newType) else {
+        let typeSQL = catalogType.map { quoteIdent($0.schema) + "." + quoteIdent($0.name) } ?? newType
+        guard catalogType != nil || isValidTypeName(newType) else {
             errorMessage = "Invalid data type: \(newType)"
             return
         }
-        let sql = "ALTER TABLE \(quoteIdent(object.schema)).\(quoteIdent(object.name)) ALTER COLUMN \(quoteIdent(columnName)) TYPE \(newType) USING \(quoteIdent(columnName))::\(newType)"
+        let sql = "ALTER TABLE \(quoteIdent(object.schema)).\(quoteIdent(object.name)) ALTER COLUMN \(quoteIdent(columnName)) TYPE \(typeSQL) USING \(quoteIdent(columnName))::\(typeSQL)"
         await executeSchemaChange(sql, schema: object.schema, table: object.name)
     }
 
@@ -1975,15 +2018,39 @@ struct CascadeDeleteBuilder {
         await executeSchemaChange(sql, schema: object.schema, table: object.name)
     }
 
-    private func executeSchemaChange(_ sql: String, schema: String, table: String) async {
+    func executeSchemaChange(_ sql: String, schema: String, table: String) async {
+        guard structureChangeStatus != .applying else { return }
+        let tab = activeTabId
+        structureChangeTab = tab
+        structureChangeStatus = .applying
         do {
             _ = try await dbClient.runQuery(sql, maxRows: 0, timeout: Self.defaultQueryTimeout)
-            await dbClient.invalidateCache()
-            let columns = try await dbClient.getColumns(schema: schema, table: table)
-            tableVM.setColumns(columns)
-            tableVM.selectedObjectColumnCount = columns.count
         } catch {
+            structureChangeStatus = .failed
             errorMessage = error.localizedDescription
+            return
+        }
+        do {
+            await dbClient.invalidateCache()
+            async let columns = dbClient.getColumns(schema: schema, table: table)
+            async let indexes = dbClient.listIndexes(schema: schema, table: table)
+            async let constraints = dbClient.listConstraints(schema: schema, table: table)
+            let metadata = try await (columns, indexes, constraints)
+            if let i = tabs.firstIndex(where: { $0.id == tab }) {
+                tabs[i].columns = metadata.0
+                tabs[i].indexes = metadata.1
+                tabs[i].constraints = metadata.2
+            }
+            if activeTabId == tab, navigatorVM.selectedObject?.schema == schema, navigatorVM.selectedObject?.name == table {
+                tableVM.setColumns(metadata.0)
+                tableVM.selectedObjectColumnCount = metadata.0.count
+                tableVM.indexes = metadata.1
+                tableVM.constraints = metadata.2
+            }
+            structureChangeStatus = .applied
+        } catch {
+            structureChangeStatus = .refreshFailed
+            errorMessage = "Change applied. Could not reload structure: " + error.localizedDescription
         }
     }
 
