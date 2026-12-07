@@ -22,6 +22,7 @@ navigation.addEventListener("click", event => {
 function selectFromHash() {
     const index = links.findIndex(link => link.hash === location.hash);
     selectView(Math.max(0, index));
+    if (index >= 0) navigation.scrollIntoView({block: "start"});
 }
 
 document.querySelector(".workspace").classList.add("enhanced");

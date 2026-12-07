@@ -54,19 +54,8 @@ kbd { color: var(--ink); }
 .workspace + .section { border-top: 0; }
 .section-intro { display: grid; grid-template-columns: 1fr minmax(14rem, .55fr); gap: 1.6rem; align-items: end; margin-bottom: 2.5rem; }
 .section-intro p { margin: 0; }
-.workflows { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-block: 1px solid var(--line); }
-.workflows article { padding: 1.5rem 1.25rem 1.35rem; }
-.workflows article + article { border-left: 1px solid var(--line); }
-.workflows p { font-size: .96rem; }
-pre, .example { color: var(--ink); margin: 1.15rem 0 0; padding: .8rem; background: var(--surface); border-radius: .35rem; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-pre b, .example span { color: var(--accent); }
-.example { display: flex; align-items: baseline; flex-wrap: wrap; gap: .4rem; }
-details { border-top: 1px solid var(--line); }
-details:last-of-type { border-bottom: 1px solid var(--line); }
-summary { cursor: pointer; font-weight: 600; padding: .95rem .5rem; min-height: 2.85rem; }
-summary::marker { color: var(--accent); }
-details p { padding-inline: 1.4rem .5rem; }
+pre b { color: var(--accent); }
 .install { display: grid; grid-template-columns: 1.4fr 1fr; gap: clamp(2.25rem, 5vw, 5rem); }
 .install h2 { margin-bottom: 1.15rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .8rem 1.25rem; align-items: center; }
@@ -75,9 +64,6 @@ details p { padding-inline: 1.4rem .5rem; }
     .shell { width: calc(100% - 2rem); }
     .hero, .section-intro, .install { grid-template-columns: 1fr; }
     .hero { gap: 1.45rem; }
-    .workflows { grid-template-columns: 1fr; }
-    .workflows article { padding-inline: .4rem; }
-    .workflows article + article { border-left: 0; border-top: 1px solid var(--line); }
 }
 @media (max-width: 30rem) {
     .masthead { flex-wrap: wrap; gap: .25rem .65rem; padding-top: .65rem; }
@@ -113,4 +99,66 @@ details p { padding-inline: 1.4rem .5rem; }
 @media (max-width: 42rem) {
     .query-workbench-body { grid-template-columns: 1fr; }
     .demo-results { border-left: 0; border-top: 1px solid var(--line); }
+}
+
+.feature-grid {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--line);
+    border: 1px solid var(--line);
+}
+.feature {
+    grid-column: span 6;
+    display: flex;
+    flex-direction: column;
+    gap: clamp(.85rem, 1.6vw, 1.3rem);
+    min-inline-size: 0;
+    padding: clamp(1.3rem, 3.3vw, 3rem);
+    background: var(--background);
+}
+.feature-compare { grid-column: span 7; }
+.feature-csv { grid-column: span 5; }
+.feature-transfer { grid-column: span 5; }
+.feature-diagram { grid-column: span 7; }
+.feature h3 {
+    max-inline-size: 22ch;
+    margin: 0;
+    font-family: "New York", Baskerville, Georgia, serif;
+    font-size: clamp(1.8rem, 3vw, 2.8rem);
+    font-weight: 500;
+    line-height: 1.06;
+    text-wrap: balance;
+}
+.feature p { margin: 0; }
+.feature-link { align-self: flex-start; color: var(--accent); font-size: .9rem; }
+.feature-example {
+    margin: 0;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: .4rem;
+}
+.feature-example figcaption, .example-rows > div {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .3rem .85rem;
+    padding: .65rem .85rem;
+}
+.feature-example figcaption { color: var(--muted); font-size: .83rem; }
+.feature-example figcaption span { color: var(--ink); }
+.example-rows { margin: 0; font-size: .89rem; }
+.example-rows > div, .feature-example pre, .relation { border-block-start: 1px solid var(--line); }
+.example-rows dd { margin: 0; color: var(--accent); }
+.feature-example pre { margin: 0; padding: .85rem; line-height: 1.65; }
+.relation { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; padding: .9rem; }
+.relation div { min-inline-size: 0; border: 1px solid var(--line); border-radius: .28rem; padding: .55rem .75rem; }
+.relation code { display: block; color: var(--muted); margin-block-start: .25rem; }
+.relation span { color: var(--accent); }
+.object-list { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; padding: 0; margin: 0; }
+.object-list li { color: var(--muted); border: 1px solid var(--line); border-radius: .25rem; padding: .34rem .52rem; font-size: .81rem; }
+.feature-notes { margin: 1.4rem 0 0; font-size: .9rem; }
+@media (max-width: 48rem) {
+    .feature-grid { grid-template-columns: minmax(0, 1fr); }
+    .feature { grid-column: auto; }
 }
