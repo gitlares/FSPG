@@ -34,7 +34,9 @@ struct ERDCanvasView: View {
             ZStack(alignment: .topLeading) {
                 Theme.bg
                     .contentShape(Rectangle())
-                    .onTapGesture { erdVM.selectedNodeID = nil }
+                    .onTapGesture(coordinateSpace: .named(Self.space)) { location in
+                        selectRelationship(at: location)
+                    }
                     .gesture(panGesture)
 
                 scaledContent
@@ -50,13 +52,7 @@ struct ERDCanvasView: View {
             .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
                 switch phase {
                 case let .active(location):
-                    // Convert the cursor to diagram coordinates (scale/offset use
-                    // a top-leading anchor, so this inverse is exact).
-                    let point = CGPoint(
-                        x: (location.x - erdVM.offset.x) / erdVM.scale,
-                        y: (location.y - erdVM.offset.y) / erdVM.scale
-                    )
-                    hoveredEdgeID = edge(at: point)
+                    hoveredEdgeID = isDraggingNode ? nil : edge(at: diagramPoint(location))
                 case .ended:
                     hoveredEdgeID = nil
                 }
@@ -87,7 +83,9 @@ struct ERDCanvasView: View {
                 nodes: erdVM.visibleNodes,
                 edges: erdVM.visibleEdges,
                 routes: isDraggingNode ? [:] : erdVM.routes,
-                highlightedEdgeID: hoveredEdgeID
+                highlightedEdgeID: erdVM.selectedRelationship?.id ?? hoveredEdgeID,
+                minimumLineWidth: 0.8 / erdVM.scale,
+                showsCardinality: false
             )
 
             ForEach(erdVM.visibleNodes) { node in
@@ -104,7 +102,7 @@ struct ERDCanvasView: View {
             .offset(x: node.position.x, y: node.position.y)
             .gesture(nodeDrag(node))
             .onTapGesture(count: 2) { toggleCollapse(node) }
-            .onTapGesture { erdVM.selectedNodeID = node.id }
+            .onTapGesture { erdVM.selectNode(node.id) }
             .contextMenu {
                 Button(node.isCollapsed ? "Expand" : "Collapse") { toggleCollapse(node) }
                 Button("Hide Table") {
@@ -146,18 +144,36 @@ struct ERDCanvasView: View {
             }
     }
 
+    private func diagramPoint(_ location: CGPoint) -> CGPoint {
+        CGPoint(
+            x: (location.x - erdVM.offset.x) / erdVM.scale,
+            y: (location.y - erdVM.offset.y) / erdVM.scale
+        )
+    }
+
+    private func selectRelationship(at location: CGPoint) {
+        guard let id = edge(at: diagramPoint(location)) else {
+            erdVM.selectNode(nil)
+            return
+        }
+        erdVM.selectRelationship(id)
+        appVM.showInspector = true
+    }
+
     /// The relationship line nearest the given diagram-space point, within a
     /// small (zoom-independent) tolerance, or nil.
     private func edge(at point: CGPoint) -> String? {
         let tolerance = 8 / max(erdVM.scale, 0.1)
         var bestID: String?
-        var bestDistance = CGFloat.greatestFiniteMagnitude
+        var bestDistance = tolerance
         for (id, routes) in erdVM.routes {
-            let distance = routes.map { ERDGeometry.distance(from: point, toPolyline: $0.points) }
-                .min() ?? .greatestFiniteMagnitude
-            if distance < tolerance, distance < bestDistance {
-                bestDistance = distance
-                bestID = id
+            for route in routes {
+                let distance = ERDGeometry.distance(from: point, toPolyline: route.points)
+                guard distance < tolerance else { continue }
+                if distance < bestDistance || (distance == bestDistance && bestID.map { id < $0 } == true) {
+                    bestDistance = distance
+                    bestID = id
+                }
             }
         }
         return bestID

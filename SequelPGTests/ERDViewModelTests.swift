@@ -62,6 +62,24 @@ final class ERDViewModelTests: XCTestCase {
         XCTAssertEqual(vm.diagram?.nodes.count, 2)
     }
 
+    func testRelationshipSelectionClearsWhenSelectingTableOrHidingEndpoint() throws {
+        let vm = ERDViewModel()
+        vm.setDiagram(sampleDiagram())
+        let relationship = try XCTUnwrap(vm.visibleEdges.first)
+
+        vm.selectNode(relationship.sourceNodeID)
+        vm.selectRelationship(relationship.id)
+        XCTAssertEqual(vm.selectedRelationship, relationship)
+        XCTAssertNil(vm.selectedNodeID)
+
+        vm.selectNode(relationship.targetNodeID)
+        XCTAssertNil(vm.selectedRelationship)
+
+        vm.selectRelationship(relationship.id)
+        vm.hideNode(id: relationship.targetNodeID)
+        XCTAssertNil(vm.selectedRelationship)
+    }
+
     func testMoveNode() {
         let vm = ERDViewModel()
         vm.setDiagram(sampleDiagram())

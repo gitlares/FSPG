@@ -15,11 +15,15 @@ struct InspectorView: View {
 
     var body: some View {
         Group {
-            if tableVM.selectedObjectName == nil, tableVM.selectedRowData == nil {
+            if appVM.selectedTab == .diagram, let relationship = appVM.erdVM.selectedRelationship {
+                RelationshipInspector(relationship: relationship)
+            } else if tableVM.selectedObjectName == nil, tableVM.selectedRowData == nil {
                 ContentUnavailableView {
                     Label("No Selection", systemImage: "info.circle")
                 } description: {
-                    Text("Select an object in the sidebar, or a row in a results grid, to inspect it.")
+                    Text(appVM.selectedTab == .diagram
+                         ? "Select a connector to inspect the relationship."
+                         : "Select an object in the sidebar, or a row in a results grid, to inspect it.")
                 }
             } else {
                 ScrollView {
@@ -366,5 +370,68 @@ actor InspectorJSONFormatter {
             if lines == 6 { return String(decoding: data[..<i], as: UTF8.self) + "\n…" }
         }
         return String(decoding: data, as: UTF8.self)
+    }
+}
+
+private struct RelationshipInspector: View {
+    let relationship: ERDEdge
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Relationship")
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    Text(relationship.constraintName)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+
+                detail("Cardinality") {
+                    Text(relationship.cardinality == .oneToOne ? "One to one" : "Many to one")
+                }
+                detail("Referenced row") {
+                    Text(relationship.isTargetOptional ? "Optional" : "Required")
+                    if relationship.isTargetOptional {
+                        Text("The foreign key allows a missing reference.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Divider()
+                detail("From · Foreign key") {
+                    endpoint(relationship.sourceNodeID, columns: relationship.sourceColumns)
+                }
+                detail("To · Referenced key") {
+                    endpoint(relationship.targetNodeID, columns: relationship.targetColumns)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+        }
+        .accessibilityIdentifier("diagram.relationshipInspector")
+    }
+
+    private func detail<Content: View>(_ label: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    private func endpoint(_ name: String, columns: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(name)
+                .font(.system(.body, design: .monospaced, weight: .medium))
+            ForEach(columns, id: \.self) { column in
+                Text(column)
+                    .font(.system(.body, design: .monospaced))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .textSelection(.enabled)
     }
 }

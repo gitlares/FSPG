@@ -165,6 +165,69 @@ final class MCPReadOnlyQueryTests: IntegrationTestCase {
         XCTAssertTrue(result.text.contains("people_pkey"), result.text)
     }
 
+    func testRelationshipAuditReportsCatalogEvidenceAndBoundedRowCounts() async throws {
+        let writer = try await connect()
+        let schema = try await makeScratchSchema(on: writer)
+        let q = quoteIdent(schema)
+        _ = try await writer.exec("CREATE TABLE \(q).customers (id integer PRIMARY KEY)")
+        _ = try await writer.exec("INSERT INTO \(q).customers VALUES (1), (2)")
+        _ = try await writer.exec("CREATE TABLE \(q).orders (customer_id integer)")
+        _ = try await writer.exec("ALTER TABLE \(q).orders ADD CONSTRAINT first_fk FOREIGN KEY (customer_id) REFERENCES \(q).customers(id)")
+        _ = try await writer.exec("ALTER TABLE \(q).orders ADD CONSTRAINT duplicate_fk FOREIGN KEY (customer_id) REFERENCES \(q).customers(id)")
+        _ = try await writer.exec("ALTER TABLE \(q).orders ADD CONSTRAINT cascade_fk FOREIGN KEY (customer_id) REFERENCES \(q).customers(id) ON DELETE CASCADE NOT VALID")
+        _ = try await writer.exec("CREATE TABLE \(q).invoices (customer_id integer)")
+        _ = try await writer.exec("INSERT INTO \(q).invoices VALUES (1), (2), (99), (NULL)")
+        _ = try await writer.exec("GRANT USAGE ON SCHEMA \(q) TO sp_readonly")
+        _ = try await writer.exec("GRANT SELECT ON ALL TABLES IN SCHEMA \(q) TO sp_readonly")
+
+        let keychain = InMemoryKeychainService()
+        let suite = "MCPRelationshipAudit.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profile = TestCluster.profile(.pg18, role: .readonly)
+        try keychain.save(password: TestCluster.password(.readonly) ?? "", forKey: profile.keychainKey)
+        let store = ConnectionStore(defaults: defaults)
+        store.save([profile])
+        let authorization = MCPAuthorizationStore(keychain: keychain)
+        authorization.setAccess(.readOnly, for: profile.id)
+        let pool = MCPSessionPool(keychain: keychain)
+        addTeardownBlock { await pool.closeAll() }
+        let toolbox = MCPToolbox(store: store, authorization: authorization, pool: pool)
+        XCTAssertTrue(toolbox.tools.contains { $0.name == "audit_relationships" })
+        let args: [String: JSONValue] = ["connection": .string(profile.id.uuidString), "schema": .string(schema)]
+
+        let catalog = await toolbox.callTool("audit_relationships", arguments: args, client: nil)
+        XCTAssertFalse(catalog.isError, catalog.text)
+        let report = try JSONDecoder().decode(JSONValue.self, from: Data(catalog.text.utf8))
+        XCTAssertEqual(report["visible_source_tables"]?.intValue, 3)
+        guard case let .array(findings)? = report["findings"] else { return XCTFail(catalog.text) }
+        XCTAssertEqual(findings.count, 4)
+        let duplicates = findings.filter { $0["possible_duplicate"]?.boolValue == true }
+        XCTAssertEqual(Set(duplicates.compactMap { $0["constraint_name"]?.stringValue }), ["duplicate_fk", "first_fk"])
+        XCTAssertEqual(findings.first { $0["constraint_name"]?.stringValue == "cascade_fk" }?["validated"]?.boolValue, false)
+        XCTAssertTrue(findings.allSatisfy { $0["row_check"] == nil })
+
+        var sampleArgs = args
+        sampleArgs["table"] = "invoices"
+        sampleArgs["sample_rows"] = 20
+        let sampled = await toolbox.callTool("audit_relationships", arguments: sampleArgs, client: nil)
+        XCTAssertFalse(sampled.isError, sampled.text)
+        let sampleReport = try JSONDecoder().decode(JSONValue.self, from: Data(sampled.text.utf8))
+        guard case let .array(candidates)? = sampleReport["findings"] else { return XCTFail(sampled.text) }
+        XCTAssertEqual(candidates.count, 1)
+        let candidate = try XCTUnwrap(candidates.first)
+        XCTAssertEqual(candidate["kind"]?.stringValue, "possible_missing")
+        XCTAssertEqual(candidate["target_table"]?.stringValue, "customers")
+        XCTAssertEqual(candidate["row_check"]?["rows_checked"]?.intValue, 4)
+        XCTAssertEqual(candidate["row_check"]?["matched"]?.intValue, 2)
+        XCTAssertEqual(candidate["row_check"]?["unmatched"]?.intValue, 1)
+        XCTAssertEqual(candidate["row_check"]?["null_keys"]?.intValue, 1)
+
+        authorization.setAccess(.off, for: profile.id)
+        let denied = await toolbox.callTool("audit_relationships", arguments: args, client: nil)
+        XCTAssertTrue(denied.isError, denied.text)
+    }
+
     /// No session of this user is left `idle in transaction`.
     private func assertNoIdleTransactions(
         _ client: DatabaseClient,

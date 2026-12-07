@@ -104,21 +104,6 @@ struct ConnectionWindowView: View {
                 connectionMenu
             })
 
-            if #available(macOS 15, *) {
-                compactItem(ToolbarItem(id: "connection-title", placement: .navigation) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(appVM.connectedProfileName ?? "FS Postgree")
-                            .font(.system(size: 12))
-                        Text(appVM.navigatorVM.connectedDatabase)
-                            .font(.system(size: 10))
-                    }
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: 120, alignment: .leading)
-                    .accessibilityElement(children: .combine)
-                })
-            }
-
             compactItem(ToolbarItem(id: "database", placement: .navigation) {
                 Menu {
                     Button("Extensions…") { appVM.showExtensionsSheet = true }
@@ -139,6 +124,21 @@ struct ConnectionWindowView: View {
                 .help("Database tools")
                 .accessibilityIdentifier(A11yID.Workspace.databaseMenu)
             })
+
+            if #available(macOS 15, *) {
+                compactItem(ToolbarItem(id: "connection-title", placement: .navigation) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(appVM.connectedProfileName ?? "FS Postgree")
+                            .font(.system(size: 12))
+                        Text(appVM.navigatorVM.connectedDatabase)
+                            .font(.system(size: 10))
+                    }
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: 120, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                })
+            }
 
             ForEach(AppViewModel.MainTab.allCases, id: \.self) { mode in
                 compactItem(ToolbarItem(id: A11yID.Workspace.mode(mode.rawValue), placement: .principal) {

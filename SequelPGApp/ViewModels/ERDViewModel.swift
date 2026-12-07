@@ -25,6 +25,17 @@ import Foundation
 
     // Selection.
     var selectedNodeID: String?
+    private(set) var selectedRelationship: ERDEdge?
+
+    func selectNode(_ id: String?) {
+        selectedNodeID = id
+        selectedRelationship = nil
+    }
+
+    func selectRelationship(_ id: String) {
+        selectedNodeID = nil
+        selectedRelationship = diagram?.edges.first { $0.id == id }
+    }
 
     /// Cached obstacle-avoiding edge routes. Recomputed only when the diagram
     /// geometry settles (load, auto-layout, collapse/hide, drag end) — never on
@@ -56,7 +67,7 @@ import Foundation
     /// caller-provided node positions (auto-layout or restored layout).
     func setDiagram(_ diagram: ERDDiagram, restoring layout: ERDLayout? = nil) {
         self.diagram = diagram
-        selectedNodeID = nil
+        selectNode(nil)
         // Reset the viewport so a newly loaded schema doesn't inherit a stale
         // pan/zoom from the previously viewed one (which can push it off-screen).
         scale = 1
@@ -71,7 +82,7 @@ import Foundation
     func clear() {
         diagram = nil
         selectedSchema = nil
-        selectedNodeID = nil
+        selectNode(nil)
         errorMessage = nil
         scale = 1
         offset = .zero
@@ -105,7 +116,9 @@ import Foundation
     func hideNode(id: String) {
         guard let index = diagram?.nodes.firstIndex(where: { $0.id == id }) else { return }
         diagram?.nodes[index].isHidden = true
-        if selectedNodeID == id { selectedNodeID = nil }
+        if selectedNodeID == id || selectedRelationship?.sourceNodeID == id || selectedRelationship?.targetNodeID == id {
+            selectNode(nil)
+        }
         recomputeRoutes()
     }
 

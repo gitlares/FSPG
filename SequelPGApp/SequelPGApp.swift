@@ -59,6 +59,7 @@ struct SequelPGApp: App {
         .windowToolbarStyle(.unifiedCompact)
         .commands {
             AppCommands(themePreference: themePreference, connectionListVM: connectionListVM, updates: updates)
+            MCPMenuCommands(server: MCPServerController.shared)
         }
 
         Settings {
@@ -73,6 +74,54 @@ struct SequelPGApp: App {
 }
 
 // MARK: - Menu bar
+
+/// MCP is app-wide, so these actions are available without a database window.
+private struct MCPMenuCommands: Commands {
+    let server: MCPServerController
+
+    var body: some Commands {
+        CommandMenu("MCP") {
+            Button("Server Status & Connection…", action: showConnectionDetails)
+            Button("Start Server") {
+                if server.isEnabled {
+                    server.apply()
+                } else {
+                    server.isEnabled = true
+                }
+            }
+            Button("Stop Server") { server.isEnabled = false }
+            Divider()
+            Button("Copy JSON Config") { copy(MCPClientInstaller.jsonSnippet) }
+            Button("Copy Executable Path") { copy(MCPClientInstaller.bridgeExecutable) }
+        }
+    }
+
+    private func showConnectionDetails() {
+        let alert = NSAlert()
+        alert.messageText = "MCP Connection"
+        let status: String
+        switch server.status {
+        case .running: status = "Server running."
+        case .stopped: status = "Server stopped."
+        case let .failed(reason): status = "Server failed to start. \(reason)"
+        }
+        alert.informativeText = """
+        \(status)
+
+        Transport: stdio · Local socket · No TCP port
+        Command: \(MCPClientInstaller.bridgeExecutable)
+        Argument: \(MCPStdioBridge.argument)
+        """
+        alert.addButton(withTitle: "Copy JSON Config")
+        alert.addButton(withTitle: "Close")
+        if alert.runModal() == .alertFirstButtonReturn { copy(MCPClientInstaller.jsonSnippet) }
+    }
+
+    private func copy(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+}
 
 /// Application menus. Every action targets the *key* window's session via the
 /// focused `AppViewModel`, so menu items and their shortcuts never fire in a

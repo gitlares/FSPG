@@ -40,8 +40,10 @@ struct ERDEdgesCanvas: View {
     /// used by export). An empty dictionary forces cheap direct routing, used
     /// while a node is being dragged.
     var routes: [String: [ERDGeometry.Route]]?
-    /// Edge currently hovered, drawn on top in the accent color.
+    /// Selected or hovered edge, drawn on top in the accent color.
     var highlightedEdgeID: String?
+    var minimumLineWidth: CGFloat = 0
+    var showsCardinality = true
 
     private var contentSize: CGSize {
         ERDGeometry.contentBounds(of: nodes)
@@ -63,9 +65,9 @@ struct ERDEdgesCanvas: View {
     }
 
     private func drawEdge(context: GraphicsContext, edge: ERDEdge, routes: [ERDGeometry.Route], highlighted: Bool) {
-        let lineColor = highlighted ? Theme.accent : Theme.line2
+        let lineColor = highlighted ? Theme.accent : Theme.diagramConnector
         let markerColor = highlighted ? Theme.accent : Theme.ink2
-        let lineWidth: CGFloat = highlighted ? 2.5 : 1.5
+        let lineWidth = max(highlighted ? 2.5 : 1.5, minimumLineWidth * (highlighted ? 1.8 : 1))
         for route in routes {
             guard let from = route.points.first, let to = route.points.last, route.points.count >= 2 else { continue }
             context.stroke(Path(route.path), with: .color(lineColor),
@@ -79,7 +81,7 @@ struct ERDEdgesCanvas: View {
             context.fill(arrowhead(at: to, angle: angle, length: 9, spread: .pi / 7), with: .color(markerColor))
         }
 
-        if let route = routes.first, let label = ERDGeometry.cardinalityLabel(for: edge, route: route) {
+        if showsCardinality, let route = routes.first, let label = ERDGeometry.cardinalityLabel(for: edge, route: route) {
             context.draw(
                 Text(label.text).font(Theme.mono(size: 11, weight: .semibold)).foregroundStyle(markerColor),
                 at: label.position,

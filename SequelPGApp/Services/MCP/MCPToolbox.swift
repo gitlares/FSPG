@@ -23,7 +23,7 @@ struct MCPToolbox: MCPToolHandling {
     var tools: [MCPTool] {
         [
             Self.listConnections, Self.listDatabases, Self.listSchemas, Self.listObjects,
-            Self.describeTable, Self.getDDL, Self.runQuery, Self.explainQuery,
+            Self.describeTable, Self.getDDL, Self.runQuery, Self.explainQuery, Self.auditRelationships,
         ]
     }
 
@@ -47,6 +47,7 @@ struct MCPToolbox: MCPToolHandling {
             case Self.describeTable.name: return try await describeTable(args)
             case Self.getDDL.name: return try await getDDL(args)
             case Self.runQuery.name: return try await runQuery(args)
+            case Self.auditRelationships.name: return try await auditRelationships(args)
             case Self.explainQuery.name: return try await explainQuery(args)
             default: return .error("Unknown tool: \(name)")
             }
@@ -183,6 +184,25 @@ struct MCPToolbox: MCPToolHandling {
                 "analyze": ["type": "boolean", "description": "Run the statement for actual timings. Default false."],
             ],
             required: ["connection", "sql"]
+        )
+    )
+
+    static let auditRelationships = MCPTool(
+        name: "audit_relationships",
+        title: "Audit PostgreSQL relationships",
+        description: "Reports existing foreign keys, possible redundant constraints, and candidates for missing keys. "
+            + "Read-only. Optional bounded row checks return counts, not row values.",
+        inputSchema: schema(
+            [
+                "connection": connectionProperty, "database": databaseProperty, "schema": schemaProperty,
+                "table": ["type": "string", "description": "Optional referencing table to audit."],
+                "offset": ["type": "integer", "minimum": 0, "maximum": 100000, "description": "Resume at next_offset."],
+                "sample_rows": [
+                    "type": "integer", "minimum": 0, "maximum": 500,
+                    "description": "Rows to check per eligible relationship, up to five checks per page. Default 0 (catalog only).",
+                ],
+            ],
+            required: ["connection", "schema"]
         )
     )
 
@@ -343,6 +363,16 @@ struct MCPToolbox: MCPToolHandling {
         }
         let ddl = try await session(args).getObjectDDL(schema: schema, name: name, type: type)
         return MCPToolResult(text: MCPResultFormatter.capped(ddl))
+    }
+
+    private func auditRelationships(_ args: Arguments) async throws -> MCPToolResult {
+        let schema = try args.requiredString("schema")
+        let offset = min(max(args.int("offset") ?? 0, 0), 100000)
+        let sampleRows = min(max(args.int("sample_rows") ?? 0, 0), 500)
+        let report = try await MCPRelationshipAudit.run(
+            on: session(args), schema: schema, table: args.string("table"), offset: offset, sampleRows: sampleRows
+        )
+        return MCPToolResult(text: report)
     }
 
     private func runQuery(_ args: Arguments) async throws -> MCPToolResult {

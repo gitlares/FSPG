@@ -2,6 +2,13 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 0.1.0-beta.2 · Build 45
+
+- Audit PostgreSQL relationships from MCP. The read-only report identifies existing foreign keys, their validation status, equivalent constraints for review, and candidates for missing single-column foreign keys. Optional row checks return counts of matches, missing references and nulls.
+- Start or stop the local MCP server, check its status, and copy the executable path or JSON configuration from the MCP menu.
+- Click a diagram connector to see the constraint, participating columns, cardinality and optionality in the inspector. Connectors have more contrast in Dark appearance, and cardinality labels no longer crowd the diagram.
+- Place the Database tools menu to the left of the connection name.
+
 ## 0.1.0-beta.1 · Build 44
 
 First FS Postgree beta under the fork’s own version numbering. The feature set includes the schema comparison, cloning and editing workflows documented below through build 43. This Apple Silicon beta is signed ad hoc and uses Sparkle to verify signed updates. Automatic checks can be turned off in Settings. Content keeps the filter and pagination in place while loading or browsing empty tables.
