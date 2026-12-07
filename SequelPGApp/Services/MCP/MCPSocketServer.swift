@@ -38,7 +38,7 @@ final class MCPSocketServer: @unchecked Sendable {
         var errorDescription: String? {
             switch self {
             case let .alreadyInUse(path):
-                "Another SequelPG instance is already serving MCP at \(path)."
+                "Another FS Postgree instance is already serving MCP at \(path)."
             }
         }
     }

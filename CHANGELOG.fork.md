@@ -1,6 +1,6 @@
-# Fork Changelog
+# FS Postgree Changelog
 
-Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/SequelPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
+Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
 ## 2026-12-07 · 0.4.0 build 43 · Schema comparison
 

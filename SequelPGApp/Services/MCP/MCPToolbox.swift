@@ -33,8 +33,8 @@ struct MCPToolbox: MCPToolHandling {
         defer { Task { await limiter.release() } }
         guard await authorize(client) else {
             return .error(
-                "The user did not allow \(MCPServerController.normalizedName(client)) to use SequelPG. "
-                    + "It will be asked again after SequelPG restarts."
+                "The user did not allow \(MCPServerController.normalizedName(client)) to use FS Postgree. "
+                    + "It will be asked again after FS Postgree restarts."
             )
         }
         do {
@@ -81,7 +81,7 @@ struct MCPToolbox: MCPToolHandling {
     static let listConnections = MCPTool(
         name: "list_connections",
         title: "List connections",
-        description: "Lists the PostgreSQL connections the user shared with MCP in SequelPG. "
+        description: "Lists the PostgreSQL connections the user shared with MCP in FS Postgree. "
             + "Pass a connection's id to the other tools.",
         inputSchema: schema([:], required: [])
     )

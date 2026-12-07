@@ -1,18 +1,18 @@
-# SequelPG
+# FS Postgree (FSPG)
 
-A lightweight, native macOS PostgreSQL client inspired by Sequel Pro.
+**Fast & Simple.** A native PostgreSQL client for macOS and an independently maintained fork of [SequelPG](https://github.com/mihailShumilov/SequelPG).
 
-## About this fork
+## Why this fork exists
 
-We liked [the original SequelPG](https://github.com/mihailShumilov/SequelPG) and wanted to build on it with a lighter, more responsive experience for everyday PostgreSQL work on the Mac. This fork focuses on reducing delays when browsing data, keeping large grids and diagrams responsive, and adopting modern macOS design with a compact native toolbar and Liquid Glass where supported.
+We use PostgreSQL every day and want opening a table, editing a column and browsing large results to feel immediate on the Mac. The initials began as *Fucking Simple*, our reminder to keep common tasks straightforward. We use *Fast & Simple* publicly to express the same goal.
 
-Thank you to Mihail Shumilov and the original contributors for building SequelPG and sharing it under the MIT license. We hope to propose focused improvements upstream where they fit the project's direction.
+Thank you to Mihail Shumilov and the original SequelPG contributors for the foundation they shared under the [MIT license](LICENSE). We aim to contribute focused improvements upstream where they fit.
 
 ## Project status and contributions
 
 We maintain this fork for our team's daily PostgreSQL work on macOS. We publish the source on `main`. The app version and build number identify local builds. To run this fork, build it from source using the instructions below. We currently publish no GitHub Releases or signed app downloads.
 
-Bug reports and focused pull requests are welcome. Use the [fork's issue tracker](https://github.com/gitlares/SequelPG/issues) for reproduction steps or to discuss a larger change. For performance changes, include the workload and before-and-after measurements. See the [contribution guide](CONTRIBUTING.md) for the build, test and pull request workflow.
+Bug reports and focused pull requests are welcome. Use the [fork's issue tracker](https://github.com/gitlares/FSPG/issues) for reproduction steps or to discuss a larger change. For performance changes, include the workload and before-and-after measurements. See the [contribution guide](CONTRIBUTING.md) for the build, test and pull request workflow.
 
 See the [fork changelog](CHANGELOG.fork.md) for our changes and the [upstream changelog](CHANGELOG.md) for the inherited release history.
 
@@ -27,7 +27,7 @@ The self-contained build includes PostgreSQL 15–19 client tools. Cloning works
 
 ```bash
 # Clone the repository
-git clone https://github.com/gitlares/SequelPG.git && cd SequelPG
+git clone https://github.com/gitlares/FSPG.git && cd FSPG
 
 # Open in Xcode
 open SequelPG.xcodeproj
@@ -102,9 +102,9 @@ Review the destination and SQL above **Apply Selected…**. The preview flags mi
 
 Choose **File → Clone Database…**, select the source and destination connections, and enter a new database name. The connections may point to different PostgreSQL servers. The destination connection uses an existing database to run `CREATE DATABASE` and needs permission to create databases. The destination must run the same major PostgreSQL version or a newer one.
 
-SequelPG reads both server versions before it creates the destination. It checks **Settings → Tools → PostgreSQL Client Tools** first, then its bundled clients (preferring the source major), then Homebrew, Postgres.app, the EDB installer and PATH. It selects a matching `pg_dump` and `psql` pair whose major falls between the source and destination, inclusive. An incompatible pair stops the clone before database creation. The window shows the current phase and live output for the schema and data being copied. The restore runs in a transaction. An error or cancellation after database creation may leave an empty database, which the result identifies. Existing databases cannot be used as the clone target.
+FSPG reads both server versions before it creates the destination. It checks **Settings → Tools → PostgreSQL Client Tools** first, then its bundled clients (preferring the source major), then Homebrew, Postgres.app, the EDB installer and PATH. It selects a matching `pg_dump` and `psql` pair whose major falls between the source and destination, inclusive. An incompatible pair stops the clone before database creation. The window shows the current phase and live output for the schema and data being copied. The restore runs in a transaction. An error or cancellation after database creation may leave an empty database, which the result identifies. Existing databases cannot be used as the clone target.
 
-For password authentication, SequelPG gives `pg_dump` the source password and `psql` the destination password through each child process’s own `PGPASSWORD` environment variable. It starts each process with an explicit environment. For verified TLS, the tools use the profile’s CA file or the bundled Mozilla CA roots. The passwords are absent from the command-line arguments. The temporary SQL dump is stored in an owner-only directory (mode `0700`), which the app cleans up when the operation returns.
+For password authentication, FSPG gives `pg_dump` the source password and `psql` the destination password through each child process’s own `PGPASSWORD` environment variable. It starts each process with an explicit environment. For verified TLS, the tools use the profile’s CA file or the bundled Mozilla CA roots. The passwords are absent from the command-line arguments. The temporary SQL dump is stored in an owner-only directory (mode `0700`), which the app cleans up when the operation returns.
 
 The clone copies the source encoding, locale, schema, data, sequences, and large objects. Install any required extensions and locales on the destination server first. Object owners and grants are optional and require the corresponding destination roles. The destination uses its default tablespace. Server roles, database-level grants and settings, and replication publications and subscriptions are outside the scope of the copy.
 
@@ -119,30 +119,30 @@ Select a table and choose **File → Import CSV…**. Choose a UTF-8 file, set t
 
 ## AI Assistants (MCP)
 
-SequelPG can serve the connections you choose to AI assistants that support the [Model Context Protocol](https://modelcontextprotocol.io).
+FSPG can serve the connections you choose to AI assistants that support the [Model Context Protocol](https://modelcontextprotocol.io).
 
 1. Open **Settings → MCP** and turn on **Enable MCP server**.
 2. Edit each connection the assistant may use and set **MCP Access** to **Read-only**. Other connections stay invisible.
 3. In **Settings → MCP → Connect a Client**, click **Add** next to Claude Code, Claude Desktop or Cursor. For other clients, use **Copy JSON Config**; the entry runs `SequelPG.app/Contents/MacOS/SequelPG --mcp-stdio`.
-4. The first time a client calls a tool, SequelPG asks whether to allow it. Allowed clients are listed in Settings, where you can revoke them.
+4. The first time a client calls a tool, FSPG asks whether to allow it. Allowed clients are listed in Settings, where you can revoke them.
 
 Tools: `list_connections`, `list_databases`, `list_schemas`, `list_objects`, `describe_table`, `get_ddl`, `run_query`, `explain_query`.
 
 How it works:
-- The client starts the SequelPG executable with `--mcp-stdio`. That process only forwards messages to the running app over a private Unix socket (`~/Library/Application Support/SequelPG/mcp.sock`), and opens SequelPG in the background when it isn't running. Passwords, SSH tunnels and connections stay inside the app.
+- The client starts the SequelPG executable with `--mcp-stdio`. That process only forwards messages to the running app over a private Unix socket (`~/Library/Application Support/SequelPG/mcp.sock`), and opens FSPG in the background when it isn't running. Passwords, SSH tunnels and connections stay inside the app.
 - MCP queries use their own sessions, so they never change the database or interrupt a query in your windows.
 - `run_query` runs exactly one `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW` or `EXPLAIN` statement in a `READ ONLY` transaction that is always rolled back, with a 30-second `statement_timeout` and up to 1000 rows. Everything else (`DO`, `CALL`, `COPY`, `SET`, maintenance commands, several statements at once) is rejected, and advisory locks a query takes are released afterwards.
 - Up to 4 tool calls run at once, and at most 6 database sessions stay open; idle ones close after 5 minutes.
-- The server switch, allowed clients and which connections are shared are stored in the Keychain, so another program can't turn them on by editing SequelPG's preferences.
+- The server switch, allowed clients and which connections are shared are stored in the Keychain, so another program can't turn them on by editing FSPG's preferences.
 
 Security notes:
 - Query results are sent to the assistant's model provider. Share only connections whose data you're allowed to send there.
-- A read-only transaction is not a sandbox: functions with side effects (`pg_terminate_backend`, `dblink_exec`…) still run. Share connections that use a role with only the privileges the assistant needs, such as `SELECT` on your schemas. SequelPG refuses superusers and members of `pg_execute_server_program`, `pg_write_server_files` and `pg_read_server_files`, unless you set the connection's MCP Access to **Read-only, allow superuser**. That option is meant for local development databases: an assistant can then do anything the role can.
+- A read-only transaction is not a sandbox: functions with side effects (`pg_terminate_backend`, `dblink_exec`…) still run. Share connections that use a role with only the privileges the assistant needs, such as `SELECT` on your schemas. FSPG refuses superusers and members of `pg_execute_server_program`, `pg_write_server_files` and `pg_read_server_files`, unless you set the connection's MCP Access to **Read-only, allow superuser**. That option is meant for local development databases: an assistant can then do anything the role can.
 - The approval prompt uses the name the client reports about itself; it guards against surprises, not against software already running under your user account.
 
 ## Architecture Overview
 
-SequelPG follows **MVVM** with strict layer boundaries:
+FSPG follows **MVVM** with strict layer boundaries:
 
 ```
 Views (SwiftUI)

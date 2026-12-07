@@ -156,7 +156,7 @@ final class MCPServerController {
     private static func runApprovalAlert(_ name: String) -> Bool {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "Allow “\(name)” to use your SequelPG connections?"
+        alert.messageText = "Allow “\(name)” to use your FS Postgree connections?"
         alert.informativeText = """
         An AI assistant connected through MCP wants to browse the schemas and run read-only queries \
         on the connections you shared with MCP. Query results are sent to the assistant's model provider.

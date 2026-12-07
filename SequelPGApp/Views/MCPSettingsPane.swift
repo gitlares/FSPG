@@ -30,7 +30,7 @@ struct MCPSettingsPane: View {
                 Text("Server")
             } footer: {
                 Text(
-                    "Lets AI assistants that support the Model Context Protocol — Claude Code, Claude Desktop, Cursor and others — browse schemas and run read-only queries on the connections you share. Passwords never leave SequelPG. A read-only transaction doesn't stop functions with side effects, so share connections that use a role with only the privileges the assistant needs. Superuser roles are refused unless a connection allows them."
+                    "Lets AI assistants that support the Model Context Protocol — Claude Code, Claude Desktop, Cursor and others — browse schemas and run read-only queries on the connections you share. Passwords never leave FS Postgree. A read-only transaction doesn't stop functions with side effects, so share connections that use a role with only the privileges the assistant needs. Superuser roles are refused unless a connection allows them."
                 )
             }
 
@@ -54,7 +54,7 @@ struct MCPSettingsPane: View {
                 }
                 if MCPClientInstaller.isTranslocated {
                     Label(
-                        "Move SequelPG to the Applications folder first: macOS is running it from a temporary location.",
+                        "Move FS Postgree to the Applications folder first: macOS is running it from a temporary location.",
                         systemImage: "exclamationmark.triangle.fill"
                     )
                     .font(.caption)
@@ -64,7 +64,7 @@ struct MCPSettingsPane: View {
                 Text("Connect a Client")
             } footer: {
                 Text(
-                    "Clients start \(MCPClientInstaller.bridgeExecutable) \(MCPStdioBridge.argument), which opens SequelPG in the background when it isn't running."
+                    "Clients start \(MCPClientInstaller.bridgeExecutable) \(MCPStdioBridge.argument), which opens FS Postgree in the background when it isn't running."
                 )
                 .textSelection(.enabled)
             }
@@ -84,7 +84,7 @@ struct MCPSettingsPane: View {
 
             Section {
                 if controller.approvedClients.isEmpty {
-                    Text("SequelPG asks before a client uses your connections for the first time.")
+                    Text("FS Postgree asks before a client uses your connections for the first time.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(controller.approvedClients, id: \.self) { name in

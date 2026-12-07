@@ -197,7 +197,7 @@ actor MCPSession {
         return [
             "protocolVersion": .string(MCPProtocol.negotiate(params["protocolVersion"]?.stringValue)),
             "capabilities": ["tools": ["listChanged": false]],
-            "serverInfo": ["name": "SequelPG", "title": "SequelPG", "version": .string(MCPProtocol.serverVersion)],
+            "serverInfo": ["name": "SequelPG", "title": "FS Postgree", "version": .string(MCPProtocol.serverVersion)],
             "instructions": .string(Self.instructions),
         ]
     }

@@ -20,7 +20,7 @@ struct ConnectionWindowView: View {
                 workspace
             } else {
                 StartPageView()
-                    .navigationTitle("SequelPG")
+                    .navigationTitle("FS Postgree")
                     .alert("Connection Error", isPresented: errorBinding) {
                         Button("OK") { appVM.errorMessage = nil }
                     } message: {
@@ -86,7 +86,7 @@ struct ConnectionWindowView: View {
                     .allowsHitTesting(false)
             }
         }
-        .navigationTitle(appVM.connectedProfileName ?? "SequelPG")
+        .navigationTitle(appVM.connectedProfileName ?? "FS Postgree")
         .navigationSubtitle(appVM.navigatorVM.connectedDatabase)
         .toolbar(removing: systemTitleItem)
         .toolbar(id: "connection-workspace") {
@@ -107,7 +107,7 @@ struct ConnectionWindowView: View {
             if #available(macOS 15, *) {
                 compactItem(ToolbarItem(id: "connection-title", placement: .navigation) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(appVM.connectedProfileName ?? "SequelPG")
+                        Text(appVM.connectedProfileName ?? "FS Postgree")
                             .font(.system(size: 12))
                         Text(appVM.navigatorVM.connectedDatabase)
                             .font(.system(size: 10))

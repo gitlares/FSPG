@@ -65,7 +65,7 @@ enum MCPStdioBridge {
             try process.run()
             process.waitUntilExit()
         } catch {
-            log("Could not launch SequelPG: \(error.localizedDescription)")
+            log("Could not launch FS Postgree: \(error.localizedDescription)")
         }
     }
 
@@ -82,7 +82,7 @@ enum MCPStdioBridge {
     }
 
     static let unavailableMessage = """
-    SequelPG's MCP server is not available. Open SequelPG, choose Settings → MCP, \
+    FS Postgree's MCP server is not available. Open FS Postgree, choose Settings → MCP, \
     and turn on "Enable MCP server".
     """
 

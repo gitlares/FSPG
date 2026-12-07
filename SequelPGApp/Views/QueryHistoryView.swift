@@ -18,7 +18,7 @@ struct QueryHistoryView: View {
                 ContentUnavailableView {
                     Label("No Queries Yet", systemImage: "clock.arrow.circlepath")
                 } description: {
-                    Text("Statements you run — and the ones SequelPG runs for you — appear here.")
+                    Text("Statements you run — and the ones FS Postgree runs for you — appear here.")
                 }
             } else {
                 List {

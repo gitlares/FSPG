@@ -138,8 +138,8 @@ actor MCPSessionPool {
         }
         throw ToolError(
             "\(role) is a superuser or can run programs or read and write files on the database server, so "
-                + "SequelPG doesn't let AI assistants use it: a read-only transaction can't contain those "
-                + "privileges. In SequelPG, point this connection at a role with only the privileges the "
+                + "FS Postgree doesn't let AI assistants use it: a read-only transaction can't contain those "
+                + "privileges. In FS Postgree, point this connection at a role with only the privileges the "
                 + "assistant needs (for example SELECT on your schemas). For a local development database, "
                 + "the user can instead set the connection's MCP Access to "
                 + "\"\(MCPAccess.readOnlyAnyRole.displayName)\"."
