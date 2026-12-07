@@ -21,7 +21,7 @@ See the [fork changelog](CHANGELOG.fork.md) for our changes and the [upstream ch
 - A Mac with Apple Silicon (M1 or later) running macOS 14.4 (Sonoma) or later. Liquid Glass requires macOS 26 or later.
 - To build from source, Xcode with the macOS 26.1 SDK or later. Local builds have been verified with Xcode 27.2.
 
-The self-contained build includes PostgreSQL 16–19 client tools. Cloning works without installing PostgreSQL or Homebrew on the Mac. The plain Xcode development build can also use external client tools.
+The self-contained build includes PostgreSQL 15–19 client tools. Cloning works without installing PostgreSQL or Homebrew on the Mac. The plain Xcode development build can also use external client tools.
 
 ## Build & Run
 

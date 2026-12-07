@@ -73,7 +73,7 @@ enum PGToolchain {
         return dirs.filter { seen.insert($0).inserted }
     }
 
-    private static let bundledMajors = Array(16...19)
+    private static let bundledMajors = Array(15...19)
 
     private static func paths(for tool: PGTool, preferred: Int? = nil) -> [String] {
         let dirs = searchDirectories()

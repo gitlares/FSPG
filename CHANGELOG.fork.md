@@ -2,6 +2,11 @@
 
 Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/SequelPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 2026-12-07 · 0.4.0 build 41 · PostgreSQL 15 cloning
+
+- Bundle pg_dump and psql 15.20 and prefer them for PostgreSQL 15 sources. The five client pairs cover majors 15–19 and occupy an additional 9.23 MiB over build 40. The packaged app totals 109.87 MiB.
+- Verified client selection for all fifteen compatible pairs and copied rows and foreign keys from PostgreSQL 15 to both 15 and 18 using the bundled clients.
+
 ## 2026-12-07 · 0.4.0 build 40 · Self-contained database cloning
 
 - The Apple Silicon build includes pg_dump and psql for PostgreSQL 16, 17, 18 and 19. Clone checks both servers and selects compatible clients before creating the destination.

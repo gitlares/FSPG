@@ -365,7 +365,7 @@ final class TransferIntegrationTests: IntegrationTestCase {
         let saved = PGToolchain.configuredDirectory
         PGToolchain.configuredDirectory = nil
         defer { PGToolchain.configuredDirectory = saved }
-        for source in 16...19 {
+        for source in 15...19 {
             for destination in source...19 {
                 let tools = try PGToolchain.cloneTools(source: source, destination: destination)
                 XCTAssertEqual(tools.dump, helpers.appendingPathComponent("pg_dump-\(source)").path)

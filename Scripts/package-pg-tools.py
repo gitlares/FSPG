@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 work = Path(sys.argv[1]).resolve()
-versions = ("16.16", "17.12", "18.7", "19.0")
+versions = ("15.20", "16.16", "17.12", "18.7", "19.0")
 system = {"/usr/lib/libSystem.B.dylib", "/usr/lib/libz.1.dylib"}
 # Reviewed license texts for the pinned source archives. Fail closed on upgrades.
 approved_license_hashes = {
