@@ -18,10 +18,10 @@ See the [fork changelog](CHANGELOG.fork.md) for our changes and the [upstream ch
 
 ## Requirements
 
-- macOS 14.4 (Sonoma) or later. Liquid Glass requires macOS 26 or later.
-- Xcode with the macOS 26.1 SDK or later. Local builds have been verified with Xcode 27.2.
+- A Mac with Apple Silicon (M1 or later) running macOS 14.4 (Sonoma) or later. Liquid Glass requires macOS 26 or later.
+- To build from source, Xcode with the macOS 26.1 SDK or later. Local builds have been verified with Xcode 27.2.
 
-Database cloning requires local `pg_dump` and `psql` executables. In **Settings → Tools → PostgreSQL Client Tools**, you can choose the `bin` directory that contains them. For each tool, SequelPG checks the configured directory first, then Homebrew (including `libpq` and versioned PostgreSQL installations), Postgres.app, the EDB installer under `/Library/PostgreSQL`, and finally the app’s inherited `PATH`. If either tool is missing, cloning stops before connecting or creating the destination and identifies the missing executable.
+The self-contained build includes PostgreSQL 16–19 client tools. Cloning works without installing PostgreSQL or Homebrew on the Mac. The plain Xcode development build can also use external client tools.
 
 ## Build & Run
 
@@ -35,6 +35,8 @@ open SequelPG.xcodeproj
 # Or build from command line
 xcodebuild -project SequelPG.xcodeproj -scheme SequelPG -configuration Debug build
 ```
+
+For a self-contained Release app, run `Scripts/build-local-app.sh`. The first build downloads the pinned sources and requires CMake, pkg-config, Python 3 and the Xcode build tools. The locally signed app and its size and linkage reports are written to `build/pg-tools-local/`. See the [packaging and verification guide](docs/postgresql-client-tools.md).
 
 Select the **SequelPG** scheme and press **Cmd+R** to run.
 
@@ -91,9 +93,9 @@ Or use **Cmd+U** in Xcode.
 
 Choose **File → Clone Database…**, select the source and destination connections, and enter a new database name. The connections may point to different PostgreSQL servers. The destination connection uses an existing database to run `CREATE DATABASE` and needs permission to create databases. The destination must run the same major PostgreSQL version or a newer one.
 
-SequelPG uses the configured PostgreSQL client tools `pg_dump` and `psql`. The window shows the current phase and live output for the schema and data being copied. The restore runs in a transaction. An error or cancellation after database creation may leave an empty database, which the result identifies. Existing databases cannot be used as the clone target.
+SequelPG reads both server versions before it creates the destination. It checks **Settings → Tools → PostgreSQL Client Tools** first, then its bundled clients (preferring the source major), then Homebrew, Postgres.app, the EDB installer and PATH. It selects a matching `pg_dump` and `psql` pair whose major falls between the source and destination, inclusive. An incompatible pair stops the clone before database creation. The window shows the current phase and live output for the schema and data being copied. The restore runs in a transaction. An error or cancellation after database creation may leave an empty database, which the result identifies. Existing databases cannot be used as the clone target.
 
-For password authentication, SequelPG gives `pg_dump` the source password and `psql` the destination password through each child process’s own `PGPASSWORD` environment variable. It clears any inherited `PGPASSWORD` before setting the value for that connection. The passwords are absent from the command-line arguments. The temporary SQL dump is stored in an owner-only directory (mode `0700`), which the app cleans up when the operation returns.
+For password authentication, SequelPG gives `pg_dump` the source password and `psql` the destination password through each child process’s own `PGPASSWORD` environment variable. It starts each process with an explicit environment. For verified TLS, the tools use the profile’s CA file or the bundled Mozilla CA roots. The passwords are absent from the command-line arguments. The temporary SQL dump is stored in an owner-only directory (mode `0700`), which the app cleans up when the operation returns.
 
 The clone copies the source encoding, locale, schema, data, sequences, and large objects. Install any required extensions and locales on the destination server first. Object owners and grants are optional and require the corresponding destination roles. The destination uses its default tablespace. Server roles, database-level grants and settings, and replication publications and subscriptions are outside the scope of the copy.
 

@@ -2,6 +2,12 @@
 
 Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/SequelPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 2026-12-07 · 0.4.0 build 40 · Self-contained database cloning
+
+- The Apple Silicon build includes pg_dump and psql for PostgreSQL 16, 17, 18 and 19. Clone checks both servers and selects compatible clients before creating the destination.
+- Client processes receive separate credentials and explicit TLS roots. The app menu includes the bundled client acknowledgments.
+- The locally signed Release app grew from 60.60 MiB to 100.63 MiB on disk. See the [build measurements and clean-Mac verification steps](docs/postgresql-client-tools.md).
+
 ## 2026-12-07 · Structure editing and workspace performance
 
 ### PostgreSQL editing
