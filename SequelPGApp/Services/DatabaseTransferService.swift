@@ -88,12 +88,6 @@ actor DatabaseTransferService {
         guard !request.newDatabase.isEmpty, !request.newDatabase.utf8.contains(0) else {
             throw DatabaseCloneError(message: "Enter a name for the new database.")
         }
-        guard let dump = PGToolchain.locate(.pgDump) else {
-            throw DatabaseCloneError(message: "pg_dump is required. Set the PostgreSQL client tools directory in Settings.")
-        }
-        guard let psql = PGToolchain.locate(.psql) else {
-            throw DatabaseCloneError(message: "psql is required. Set the PostgreSQL client tools directory in Settings.")
-        }
         let files = FileManager.default
 
         let source = DatabaseClient()
@@ -119,9 +113,7 @@ actor DatabaseTransferService {
             guard let info = sourceInfo.rows.first, let target = destinationInfo.rows.first,
                   let sourceVersion = Int(info[0].displayString), let destinationVersion = Int(target[0].displayString)
             else { throw DatabaseCloneError(message: "Could not read both PostgreSQL server versions.") }
-            guard destinationVersion / 10000 >= sourceVersion / 10000 else {
-                throw DatabaseCloneError(message: "Choose a destination running the same PostgreSQL major version as the source or a newer version.")
-            }
+            let (dump, psql) = try PGToolchain.cloneTools(source: sourceVersion / 10000, destination: destinationVersion / 10000)
             guard target[1].displayString == "true" else {
                 throw DatabaseCloneError(message: "The name exceeds the destination's database identifier limit.")
             }

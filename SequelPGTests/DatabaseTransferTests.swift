@@ -231,6 +231,30 @@ final class DatabaseTransferTests: XCTestCase {
         XCTAssertEqual(PGToolchain.locate(.pgDump), toolURL.path)
     }
 
+    func testCloneRejectsDowngradeBeforeLookingForTools() {
+        XCTAssertThrowsError(try PGToolchain.cloneTools(source: 19, destination: 16))
+    }
+
+    func testCloneUsesCompatibleConfiguredPair() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let previous = PGToolchain.configuredDirectory
+        defer {
+            PGToolchain.configuredDirectory = previous
+            try? FileManager.default.removeItem(at: dir)
+        }
+        for name in ["pg_dump", "psql"] {
+            let file = dir.appendingPathComponent(name)
+            try "#!/bin/sh\necho '\(name) (PostgreSQL) 17.12'\n".write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
+        }
+        PGToolchain.configuredDirectory = dir.path
+        let chosen = try PGToolchain.cloneTools(source: 16, destination: 18)
+        XCTAssertEqual(chosen.dump, dir.appendingPathComponent("pg_dump").path)
+        XCTAssertEqual(chosen.psql, dir.appendingPathComponent("psql").path)
+        XCTAssertThrowsError(try PGToolchain.cloneTools(source: 999, destination: 999))
+    }
+
     // MARK: - Helpers
 
     private func endpointSSL(_ mode: SSLMode) -> String {

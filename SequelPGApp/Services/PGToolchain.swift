@@ -7,22 +7,9 @@ enum PGTool: String, Sendable {
     case psql
 }
 
-/// Locates the PostgreSQL client binaries (`pg_dump` / `psql`) on the host.
-///
-/// The app is intentionally non-sandboxed (see `SequelPGApp.entitlements`), so
-/// it can exec these directly — the same mechanism `SSHTunnelService` uses for
-/// `/usr/bin/ssh`. The binaries are not bundled because they must match the
-/// server's major version; instead we discover the user's existing install.
-///
-/// Search order: a directory the user set in Settings, then the common install
-/// locations for Homebrew (arm64 and x86_64, including the keg-only `libpq` and
-/// versioned `postgresql@N` formulae), Postgres.app and the EDB installer, then
-/// whatever is already on `$PATH`.
-///
-/// Note: the keg-only locations matter because a GUI app launched from Finder
-/// inherits `launchd`'s minimal `$PATH` — not the shell `$PATH` — and keg-only
-/// formulae like `libpq` are never symlinked into `<prefix>/bin`, so relying on
-/// `$PATH` alone would miss an otherwise valid `brew install libpq`.
+/// Resolves configured, bundled and external PostgreSQL client tools, in that order.
+/// The bundled helpers are versioned so clone can use a client compatible with
+/// both servers. Individually installed tools remain available for custom setups.
 enum PGToolchain {
     static let configuredDirectoryKey = "com.sequelpg.pgToolsDirectory"
 
@@ -86,33 +73,54 @@ enum PGToolchain {
         return dirs.filter { seen.insert($0).inserted }
     }
 
-    /// Absolute path to `tool`, or `nil` when it can't be found.
-    static func locate(_ tool: PGTool) -> String? {
-        let fm = FileManager.default
-        for dir in searchDirectories() {
-            let candidate = (dir as NSString).appendingPathComponent(tool.rawValue)
-            if fm.isExecutableFile(atPath: candidate) {
-                return candidate
-            }
-        }
-        return nil
+    private static let bundledMajors = Array(16...19)
+
+    private static func paths(for tool: PGTool, preferred: Int? = nil) -> [String] {
+        let dirs = searchDirectories()
+        let configured = configuredDirectory.map { ($0 as NSString).expandingTildeInPath }
+        var paths = configured.map { [$0 + "/" + tool.rawValue] } ?? []
+        let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
+        let majors = bundledMajors.filter { $0 == preferred } + bundledMajors.reversed().filter { $0 != preferred }
+        paths += majors.map { helpers.appendingPathComponent("\(tool.rawValue)-\($0)").path }
+        paths += dirs.filter { $0 != configured }.map { $0 + "/" + tool.rawValue }
+        return paths.filter { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// Runs `<tool> --version` and returns its trimmed output (e.g.
-    /// "pg_dump (PostgreSQL) 16.2"), or `nil` if the tool is missing or errors.
-    /// Synchronous and quick; call it off the main actor.
-    static func version(of tool: PGTool) -> String? {
-        guard let path = locate(tool) else { return nil }
+    static func locate(_ tool: PGTool) -> String? { paths(for: tool).first }
+
+    static func cloneTools(source: Int, destination: Int) throws -> (dump: String, psql: String) {
+        guard source <= destination else {
+            throw DatabaseCloneError(message: "The destination must be PostgreSQL \(source) or newer.")
+        }
+        for dump in paths(for: .pgDump, preferred: source) {
+            guard let major = majorVersion(at: dump), (source...destination).contains(major) else { continue }
+            // Restore with the matching client so it understands the dump's psql commands.
+            if let psql = paths(for: .psql, preferred: major).first(where: { majorVersion(at: $0) == major }) {
+                return (dump, psql)
+            }
+        }
+        throw DatabaseCloneError(message: "Cloning PostgreSQL \(source) to \(destination) requires compatible pg_dump and psql tools. Check Settings → Tools.")
+    }
+
+    private static func majorVersion(at path: String) -> Int? {
+        guard let output = version(at: path), let suffix = output.range(of: "(PostgreSQL) ") else { return nil }
+        return Int(output[suffix.upperBound...].prefix(while: { $0.isNumber }))
+    }
+
+    static func version(of tool: PGTool) -> String? { locate(tool).flatMap(version(at:)) }
+
+    private static func version(at path: String) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = ["--version"]
+        process.environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin"]
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
         } catch {
-            Log.app.error("Failed to probe \(tool.rawValue, privacy: .public) version: \(error.localizedDescription)")
+            Log.app.error("Failed to probe client version: \(error.localizedDescription)")
             return nil
         }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
