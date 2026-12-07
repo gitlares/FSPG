@@ -88,3 +88,5 @@ details p { padding-inline: 1.4rem .5rem; }
 }
 
 .full-image { font-size: .82rem; white-space: nowrap; }
+.query-example { border: 0; }
+.query-example pre { margin: 0 0 1rem; }
