@@ -27,3 +27,61 @@ function selectFromHash() {
 document.querySelector(".workspace").classList.add("enhanced");
 selectFromHash();
 window.addEventListener("hashchange", selectFromHash);
+
+const demo = document.querySelector(".query-workbench");
+const source = demo.querySelector(".query-source");
+const typing = demo.querySelector(".query-typing");
+const typedText = typing.querySelector("code");
+const replay = demo.querySelector(".query-replay");
+const motion = matchMedia("(prefers-reduced-motion: no-preference)");
+let typingFrame;
+
+function finishQuery() {
+    cancelAnimationFrame(typingFrame);
+    typing.hidden = true;
+    demo.classList.remove("is-typing");
+}
+
+function animateQuery() {
+    finishQuery();
+    if (!motion.matches) return;
+
+    const sql = source.textContent;
+    const cursorDelay = 420;
+    const typingDuration = 2450;
+    const executionDelay = 320;
+    let started;
+    typedText.textContent = "";
+    typing.hidden = false;
+    demo.classList.add("is-typing");
+
+    function step(now) {
+        started ??= now;
+        const elapsed = now - started;
+        const progress = Math.max(0, Math.min(1, (elapsed - cursorDelay) / typingDuration));
+        typedText.textContent = sql.slice(0, Math.floor(progress * sql.length));
+        if (elapsed >= cursorDelay + typingDuration + executionDelay) {
+            finishQuery();
+        } else {
+            typingFrame = requestAnimationFrame(step);
+        }
+    }
+
+    typingFrame = requestAnimationFrame(step);
+}
+
+replay.hidden = !motion.matches;
+replay.addEventListener("click", animateQuery);
+motion.addEventListener("change", () => {
+    finishQuery();
+    replay.hidden = !motion.matches;
+});
+
+if (motion.matches && "IntersectionObserver" in window) {
+    const observer = new IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        observer.disconnect();
+        animateQuery();
+    }, { threshold: 0.55 });
+    observer.observe(demo);
+}
