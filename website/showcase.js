@@ -88,32 +88,37 @@ if (motion.matches && "IntersectionObserver" in window) {
 }
 
 const diagram = document.querySelector(".diagram-example");
-const trace = diagram.querySelector("#relation-trace");
-const traceVisibility = diagram.querySelector("#relation-visibility");
-const replayTrace = diagram.querySelector(".diagram-replay");
+const traceToggle = diagram.querySelector(".diagram-replay");
+let tracePaused = false;
+let traceVisible = false;
 
-if (typeof trace.beginElement === "function") {
-    function playTrace() {
-        if (!motion.matches) return;
-        trace.beginElement();
-        traceVisibility.beginElement();
-    }
+function updateTrace() {
+    diagram.classList.toggle("is-tracing", motion.matches && traceVisible && !tracePaused && !document.hidden);
+    traceToggle.hidden = !motion.matches;
+    traceToggle.textContent = tracePaused ? "Play animation" : "Pause animation";
+}
 
-    replayTrace.hidden = !motion.matches;
-    replayTrace.addEventListener("click", playTrace);
-    motion.addEventListener("change", () => {
-        replayTrace.hidden = !motion.matches;
-        if (!motion.matches) {
-            trace.endElement();
-            traceVisibility.endElement();
+if ("IntersectionObserver" in window) {
+    const diagramObserver = new IntersectionObserver(([entry]) => {
+        traceVisible = entry.isIntersecting;
+        updateTrace();
+    }, { threshold: 0.35 });
+    diagramObserver.observe(diagram);
+
+    const sequenceObserver = new IntersectionObserver((entries, observer) => {
+        for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            entry.target.classList.add("show-sequence");
+            observer.unobserve(entry.target);
         }
+    }, { threshold: 0.65 });
+    for (const example of document.querySelectorAll(".sequence-example")) sequenceObserver.observe(example);
+
+    traceToggle.addEventListener("click", () => {
+        tracePaused = !tracePaused;
+        updateTrace();
     });
-    if (motion.matches && "IntersectionObserver" in window) {
-        const observer = new IntersectionObserver(entries => {
-            if (!entries.some(entry => entry.isIntersecting)) return;
-            observer.disconnect();
-            playTrace();
-        }, { threshold: 0.65 });
-        observer.observe(diagram);
-    }
+    motion.addEventListener("change", updateTrace);
+    document.addEventListener("visibilitychange", updateTrace);
+    updateTrace();
 }

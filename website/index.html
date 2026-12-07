@@ -105,8 +105,8 @@
                         <a class="feature-link" href="#view-diagram">See the actual Diagram view ↗</a>
                     </div>
                     <figure class="feature-example diagram-example">
-                        <figcaption>Foreign-key example <button type="button" class="query-replay diagram-replay" hidden>Trace relationship</button></figcaption>
-                        <svg class="relation-demo" viewBox="0 0 470 200" role="img" aria-label="Orders reference customers" aria-describedby="relationship-description">
+                        <figcaption>Foreign-key example <button type="button" class="query-replay diagram-replay" hidden>Pause animation</button></figcaption>
+                        <svg class="relation-demo" viewBox="0 0 470 160" role="img" aria-label="Orders reference customers" aria-describedby="relationship-description">
                             <desc id="relationship-description">A connector runs from the nullable foreign key orders.customer_id to the primary key customers.id. A customer can have many orders.</desc>
                             <defs>
                                 <marker id="relation-arrow" viewBox="0 0 10 9" markerWidth="10" markerHeight="9" markerUnits="userSpaceOnUse" refX="10" refY="4.5" orient="auto">
@@ -114,39 +114,35 @@
                                 </marker>
                             </defs>
                             <rect class="relation-box" x="8" y="19" width="166" height="124" rx="8"/>
-                            <rect class="relation-box" x="301" y="56" width="161" height="124" rx="8"/>
-                            <path class="relation-rule" d="M8 57 H174 M301 94 H462"/>
-                            <rect class="relation-field" x="15" y="93" width="152" height="32" rx="4"/>
-                            <rect class="relation-field" x="308" y="99" width="147" height="32" rx="4"/>
+                            <rect class="relation-box" x="301" y="19" width="161" height="124" rx="8"/>
+                            <path class="relation-rule" d="M8 57 H174 M301 57 H462"/>
+                            <rect class="relation-field" x="15" y="62" width="152" height="32" rx="4"/>
+                            <rect class="relation-field" x="308" y="62" width="147" height="32" rx="4"/>
                             <g class="relation-title">
                                 <text x="22" y="43">orders</text>
-                                <text x="315" y="80">customers</text>
+                                <text x="315" y="43">customers</text>
                             </g>
                             <g class="relation-column">
-                                <text x="22" y="79">id</text>
-                                <text x="315" y="155">name</text>
-                                <text x="22" y="113">customer_id</text>
-                                <text x="315" y="119">id</text>
+                                <text x="22" y="113">id</text>
+                                <text x="315" y="113">name</text>
+                                <text x="22" y="82">customer_id</text>
+                                <text x="315" y="82">id</text>
                             </g>
                             <g class="relation-key">
-                                <text x="141" y="113">FK</text>
-                                <text x="429" y="119">PK</text>
+                                <text x="141" y="82">FK</text>
+                                <text x="429" y="82">PK</text>
                             </g>
-                            <path id="relation-path" class="relation-path" d="M174 109 H221 C235 109 236 115 253 115 H301" marker-end="url(#relation-arrow)" />
-                            <circle class="relation-endpoint" cx="174" cy="109" r="3.5"/>
-                            <text class="relation-multiplicity" x="182" y="96">0..N → 0..1</text>
-                            <ellipse class="relation-dot" rx="8" ry="2.8" opacity="0" aria-hidden="true">
-                                <animateMotion id="relation-trace" dur="1.45s" begin="indefinite" rotate="auto"><mpath href="#relation-path"/></animateMotion>
-                                <animate id="relation-visibility" attributeName="opacity" values="0;1;1;0" keyTimes="0;.08;.87;1" dur="1.45s" begin="indefinite"/>
-                            </ellipse>
+                            <path id="relation-path" class="relation-path" d="M174 78 H301" marker-end="url(#relation-arrow)" />
+                            <circle class="relation-endpoint" cx="174" cy="78" r="3.5"/>
+                            <ellipse class="relation-dot" cx="174" cy="78" rx="8" ry="2.8" opacity="0" aria-hidden="true" />
                         </svg>
-                        <div class="diagram-legend"><span>Optional customer · One-to-many</span><span>PNG, PDF &amp; SVG export</span></div>
+                        <div class="diagram-legend"><span>One customer can have many orders. The customer is optional.</span><span>PNG, PDF &amp; SVG export</span></div>
                     </figure>
                 </article>
 
                 <article class="feature feature-compare">
                     <h3>Review schema changes <em class="accent-word">before applying them.</em></h3>
-                    <figure class="feature-example">
+                    <figure class="feature-example sequence-example">
                         <figcaption>Migration preview <span>development → staging</span></figcaption>
                         <dl class="example-rows">
                             <div><dt><code>orders.reference</code></dt><dd>+ Column</dd></div>
@@ -159,7 +155,7 @@
                 </article>
                 <article class="feature feature-csv">
                     <h3>Update a table from CSV.</h3>
-                    <figure class="feature-example">
+                    <figure class="feature-example sequence-example">
                         <figcaption>Column mapping <span>Update</span></figcaption>
                         <dl class="example-rows">
                             <div><dt><code>external_id → id</code></dt><dd>Match key</dd></div>
