@@ -357,6 +357,85 @@ final class TransferIntegrationTests: IntegrationTestCase {
         XCTAssertEqual(exists, "false")
     }
 
+    func testBundledCloneToolPairs() throws {
+        let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers")
+        guard FileManager.default.fileExists(atPath: helpers.appendingPathComponent("pg_dump-16").path) else {
+            throw XCTSkip("Package the client tools into the test host to exercise this matrix.")
+        }
+        let saved = PGToolchain.configuredDirectory
+        PGToolchain.configuredDirectory = nil
+        defer { PGToolchain.configuredDirectory = saved }
+        for source in 16...19 {
+            for destination in source...19 {
+                let tools = try PGToolchain.cloneTools(source: source, destination: destination)
+                XCTAssertEqual(tools.dump, helpers.appendingPathComponent("pg_dump-\(source)").path)
+                XCTAssertEqual(tools.psql, helpers.appendingPathComponent("psql-\(source)").path)
+            }
+        }
+    }
+
+    @MainActor
+    func testCloneWithTLSModesAndRollbackDuringRestore() async throws {
+        let admin = try await connect(.pg18)
+        let suffix = UUID().uuidString.prefix(8).lowercased()
+        let sourceName = "it_tls_\(suffix)"
+        try await admin.exec("CREATE DATABASE \(quoteIdent(sourceName)) TEMPLATE template0")
+        addTeardownBlock { try await admin.exec("DROP DATABASE \(quoteIdent(sourceName)) WITH (FORCE)") }
+        let source = try await connect(.pg18, database: sourceName)
+        try await source.exec("""
+            CREATE TABLE items (id int PRIMARY KEY);
+            INSERT INTO items VALUES (42);
+            CREATE FUNCTION slow_index(int) RETURNS int LANGUAGE plpgsql IMMUTABLE AS $$
+            BEGIN
+                IF current_database() LIKE 'it_abort%' THEN PERFORM pg_sleep(4); END IF;
+                RETURN $1;
+            END $$;
+            CREATE INDEX items_slow ON items(slow_index(id));
+            """)
+        for (index, mode) in [SSLMode.prefer, .require, .verifyCa, .verifyFull, .verifyFull].enumerated() {
+            let abort = index == 4
+            let database = "\(abort ? "it_abort" : "it_copy")_\(index)_\(suffix)"
+            addTeardownBlock { try await admin.exec("DROP DATABASE IF EXISTS \(quoteIdent(database)) WITH (FORCE)") }
+            func connection(_ name: String) -> CloneConnection {
+                let profile = TestCluster.profile(.pg18, sslMode: mode, database: name, host: "localhost",
+                                                  verifyCertificate: true, caCertPath: TestCluster.caCertPath)
+                return CloneConnection(profile: profile, password: TestCluster.password(.scram), sshPassword: nil)
+            }
+            let request = DatabaseCloneRequest(source: connection(sourceName), destination: connection(TestCluster.database),
+                                               newDatabase: database, preserveAccess: false)
+            let transfer = DatabaseTransferService()
+            var monitor: Task<Void, Error>?
+            do {
+                try await transfer.clone(request) { event in
+                    if case .restoring = event, abort {
+                        monitor = Task {
+                            for _ in 0..<80 {
+                                let active = try await admin.scalar("""
+                                    SELECT count(*) FROM pg_stat_activity
+                                    WHERE datname=\(quoteLiteral(.text(database))) AND wait_event='PgSleep'
+                                    """)
+                                if active == "1" {
+                                    await transfer.cancel()
+                                    return
+                                }
+                                try await Task.sleep(for: .milliseconds(50))
+                            }
+                            XCTFail("Restore never reached the index build")
+                        }
+                    }
+                }
+                XCTAssertFalse(abort, "Expected cancellation during restore")
+            } catch {
+                guard abort else { throw error }
+                XCTAssertTrue(error.localizedDescription.contains("cancelled"), error.localizedDescription)
+            }
+            try await monitor?.value
+            let copy = try await connect(.pg18, database: database)
+            let result = try await copy.scalar(abort ? "SELECT (to_regclass('items') IS NULL)::text" : "SELECT id FROM items")
+            XCTAssertEqual(result, abort ? "true" : "42")
+        }
+    }
+
     func testWrongPasswordFailsExport() async throws {
         let pgDump = try tool(.pgDump)
         try TestCluster.require([.pg18])

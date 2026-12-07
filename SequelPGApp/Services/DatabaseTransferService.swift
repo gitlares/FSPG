@@ -189,7 +189,7 @@ actor DatabaseTransferService {
         }
         let verifyHostThroughTunnel = profile.useSSHTunnel && mode == .verifyFull
         let rootCert = settings.verifiesCertificate && mode != .off
-            ? (settings.rootCertificatePath ?? "/etc/ssl/cert.pem") : nil
+            ? settings.rootCertificatePath : nil
         return PGToolConnection(
             host: verifyHostThroughTunnel ? profile.host : endpoint.host,
             port: endpoint.port,
@@ -290,23 +290,23 @@ actor DatabaseTransferService {
 
         // Credentials and connection settings go through the environment, never
         // the argument vector (which is visible in `ps`).
-        var environment = ProcessInfo.processInfo.environment
-        // Drop any inherited PGPASSWORD so a value from the app's own parent
-        // environment can't leak into the tool when this connection has none.
-        environment.removeValue(forKey: "PGPASSWORD")
+        var environment = ["LC_ALL": "C", "PATH": "/usr/bin:/bin", "PSQL_HISTORY": "/dev/null", "PGPASSFILE": "/dev/null"]
         if let password, !password.isEmpty {
             environment["PGPASSWORD"] = password
         }
         environment["PGSSLMODE"] = sslMode
-        environment.removeValue(forKey: "PGSSLROOTCERT")
-        if let sslRootCert { environment["PGSSLROOTCERT"] = sslRootCert }
+        if sslMode == "verify-ca" || sslMode == "verify-full" {
+            environment["PGSSLROOTCERT"] = sslRootCert ?? Bundle.main.url(forResource: "pg-ca", withExtension: "pem")?.path ?? "/etc/ssl/cert.pem"
+        } else if let sslRootCert {
+            environment["PGSSLROOTCERT"] = sslRootCert
+        }
         environment["PGHOSTADDR"] = hostAddress
         environment["PGCONNECT_TIMEOUT"] = "10"
         proc.environment = environment
 
         // pg_dump's progress (`--verbose`) and psql's diagnostics arrive on
         // stderr; psql command tags arrive on stdout. Merge both into one feed.
-        let collector = OutputCollector(continuation: continuation)
+        let collector = OutputCollector(continuation: continuation, password: password)
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         proc.standardOutput = stdoutPipe
@@ -408,7 +408,10 @@ private final class OutputCollector: @unchecked Sendable {
     private let maxTailLines = 40
     private let newline = UInt8(ascii: "\n")
 
-    init(continuation: AsyncThrowingStream<String, Error>.Continuation) {
+    private let password: String?
+
+    init(continuation: AsyncThrowingStream<String, Error>.Continuation, password: String?) {
+        self.password = password
         self.continuation = continuation
     }
 
@@ -450,7 +453,13 @@ private final class OutputCollector: @unchecked Sendable {
         return lines
     }
 
-    private func yield(_ lines: [String]) {
+    private func yield(_ raw: [String]) {
+        let lines: [String]
+        if let password, !password.isEmpty {
+            lines = raw.map { $0.replacingOccurrences(of: password, with: "[redacted]") }
+        } else {
+            lines = raw
+        }
         guard !lines.isEmpty else { return }
         lock.lock()
         tail.append(contentsOf: lines)
