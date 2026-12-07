@@ -165,6 +165,7 @@
 		0AA8F49F5BC84D6B837A9A69 /* MCPServerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 657B061FBE704A7FA5B8D09C /* MCPServerTests.swift */; };
 		EB23774040C74599A842BC99 /* MCPReadOnlyQueryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A58923BCF4074F5ABDE1B3F7 /* MCPReadOnlyQueryTests.swift */; };
 		A66643A2445B418C833FDA54 /* MCPAuthorizationStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8FE7713C90E4C12A03F203C /* MCPAuthorizationStore.swift */; };
+AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AD2000000000000000000001; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -354,6 +355,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				AA1000000000000000001F /* PostgresNIO in Frameworks */,
+				AA2000000000000000000001 /* Sparkle in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -655,6 +657,7 @@
 			name = SequelPG;
 			packageProductDependencies = (
 				AD10000000000000000001 /* PostgresNIO */,
+				AD2000000000000000000001 /* Sparkle */,
 			);
 			productName = SequelPG;
 			productReference = AB10000000000000000020 /* SequelPG.app */;
@@ -728,6 +731,7 @@
 			mainGroup = AC20000000000000000001 /* Root */;
 			packageReferences = (
 				AD10000000000000000002 /* XCRemoteSwiftPackageReference "postgres-nio" */,
+				AD2000000000000000000002 /* Sparkle */,
 			);
 			productRefGroup = AC2000000000000000000A /* Products */;
 			projectDirPath = "";
@@ -1011,6 +1015,8 @@
 				CURRENT_PROJECT_VERSION = 44;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ATSApplicationFontsPath = Fonts;
+                INFOPLIST_FILE = SequelPGApp/Resources/UpdaterInfo.plist;
+                LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				INFOPLIST_KEY_CFBundleDisplayName = "FS Postgree";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright 2026 SequelPG Contributors";
@@ -1035,6 +1041,8 @@
 				CURRENT_PROJECT_VERSION = 44;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ATSApplicationFontsPath = Fonts;
+                INFOPLIST_FILE = SequelPGApp/Resources/UpdaterInfo.plist;
+                LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks";
 				INFOPLIST_KEY_CFBundleDisplayName = "FS Postgree";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright 2026 SequelPG Contributors";
@@ -1164,6 +1172,11 @@
 				minimumVersion = 1.21.0;
 			};
 		};
+		AD2000000000000000000002 /* Sparkle */ = {
+            isa = XCRemoteSwiftPackageReference;
+            repositoryURL = "https://github.com/sparkle-project/Sparkle";
+            requirement = { kind = exactVersion; version = 2.10.1; };
+        };
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -1172,6 +1185,11 @@
 			package = AD10000000000000000002 /* XCRemoteSwiftPackageReference "postgres-nio" */;
 			productName = PostgresNIO;
 		};
+		AD2000000000000000000001 /* Sparkle */ = {
+            isa = XCSwiftPackageProductDependency;
+            package = AD2000000000000000000002 /* Sparkle */;
+            productName = Sparkle;
+        };
 /* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = AE10000000000000000001 /* Project object */;

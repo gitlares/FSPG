@@ -20,7 +20,13 @@ app="$staging/FSPG.app"
 ditto "$derived/Build/Products/Release/SequelPG.app" "$app"
 (cd "$staging" && du -sk FSPG.app) > "$staging/size-before-kib.txt"
 ditto "$work/Contents" "$app/Contents"
-codesign --force --sign - --options runtime --entitlements SequelPGApp/Resources/SequelPGApp.entitlements "$app"
+# The ad-hoc host has no Apple Team ID for library validation against Sparkle.
+# Keep this exception confined to local packages, never the Developer ID entitlements.
+local_entitlements="$staging/local-signing.plist"
+cp SequelPGApp/Resources/SequelPGApp.entitlements "$local_entitlements"
+/usr/libexec/PlistBuddy -c 'Add :com.apple.security.cs.disable-library-validation bool true' "$local_entitlements"
+codesign --force --sign - --options runtime --entitlements "$local_entitlements" "$app"
+rm "$local_entitlements"
 codesign --verify --deep --strict "$app"
 (cd "$staging" && du -sk FSPG.app) > "$staging/size-after-kib.txt"
 for binary in "$work"/Contents/Helpers/*; do

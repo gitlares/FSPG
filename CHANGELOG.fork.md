@@ -4,7 +4,7 @@ Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For 
 
 ## 0.1.0-beta.1 · Build 44
 
-First FS Postgree beta under the fork’s own version numbering. The feature set includes the schema comparison, cloning and editing workflows documented below through build 43. This Apple Silicon test build is signed ad hoc. Install it manually; it has no automatic updater.
+First FS Postgree beta under the fork’s own version numbering. The feature set includes the schema comparison, cloning and editing workflows documented below through build 43. This Apple Silicon beta is signed ad hoc and uses Sparkle to verify signed updates. Automatic checks can be turned off in Settings. Content keeps the filter and pagination in place while loading or browsing empty tables.
 
 ## 2026-12-07 · 0.4.0 build 43 · Schema comparison
 

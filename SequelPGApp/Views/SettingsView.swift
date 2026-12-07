@@ -1,13 +1,19 @@
 import AppKit
 import SwiftUI
+import Sparkle
 
 /// SwiftUI Settings scene (`⌘,`): General (appearance), Editor (completion,
 /// timeout, font), Tools (PostgreSQL client binaries) and MCP (AI clients).
 struct SettingsView: View {
+    var updater: SPUUpdater?
     var body: some View {
         TabView {
             GeneralSettingsPane()
                 .tabItem { Label("General", systemImage: "gearshape") }
+            if let updater {
+                UpdateSettingsPane(updater: updater)
+                    .tabItem { Label("Updates", systemImage: "arrow.triangle.2.circlepath") }
+            }
             EditorSettingsPane()
                 .tabItem { Label("Editor", systemImage: "text.cursor") }
             ToolsSettingsPane()
@@ -158,5 +164,23 @@ private struct ToolsSettingsPane: View {
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         toolsDirectory = url.path
+    }
+}
+
+private struct UpdateSettingsPane: View {
+    let updater: SPUUpdater
+    @State private var automaticChecks = false
+
+    var body: some View {
+        Form {
+            Toggle("Automatically check for updates", isOn: Binding(
+                get: { automaticChecks }, set: { updater.automaticallyChecksForUpdates = $0 }
+            ))
+            Text("FS Postgree checks the update feed on GitHub. Usage analytics and system profiling are disabled.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .onReceive(updater.publisher(for: \.automaticallyChecksForUpdates)) { automaticChecks = $0 }
     }
 }

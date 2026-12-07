@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import Sparkle
 
 /// Process entry point. The same executable serves two roles: the app, and —
 /// with `--mcp-stdio` — the headless bridge an MCP client launches. The
@@ -29,7 +30,12 @@ struct SequelPGApp: App {
     /// windows and the Settings scene.
     @State private var editorPreference = EditorPreference.shared
 
+    private let updates: SPUStandardUpdaterController?
+
     init() {
+        updates = TestingHooks.isAutomatedTestRun ? nil : SPUStandardUpdaterController(
+            startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil
+        )
         // Register bundled JetBrains Mono so the editor-font preference can
         // offer it; SF Mono remains the default.
         Theme.registerBundledFonts()
@@ -52,11 +58,11 @@ struct SequelPGApp: App {
         }
         .windowToolbarStyle(.unifiedCompact)
         .commands {
-            AppCommands(themePreference: themePreference, connectionListVM: connectionListVM)
+            AppCommands(themePreference: themePreference, connectionListVM: connectionListVM, updates: updates)
         }
 
         Settings {
-            SettingsView()
+            SettingsView(updater: updates?.updater)
                 .environment(connectionListVM)
                 .environment(MCPServerController.shared)
                 .environment(themePreference)
@@ -74,6 +80,7 @@ struct SequelPGApp: App {
 struct AppCommands: Commands {
     let themePreference: ThemePreference
     let connectionListVM: ConnectionListViewModel
+    let updates: SPUStandardUpdaterController?
 
     @FocusedValue(\.appViewModel) private var appVM
     @FocusedValue(\.canImportCSV) private var canImportCSV
@@ -88,6 +95,9 @@ struct AppCommands: Commands {
                     .applicationName: "FS Postgree",
                     .credits: NSAttributedString(string: "Fast & Simple\nBased on SequelPG by Mihail Shumilov and contributors.")
                 ])
+            }
+            if let updates {
+                Button("Check for Updates…") { updates.checkForUpdates(nil) }
             }
             if let url = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt") {
                 Button("PostgreSQL Acknowledgments…") {

@@ -104,7 +104,7 @@ struct InspectorView: View {
                 }
                 GridRow {
                     Text("Columns")
-                    Text(tableVM.selectedObjectColumnCount.formatted())
+                    Text(appVM.isLoadingStructure && tableVM.columns.isEmpty ? "—" : tableVM.selectedObjectColumnCount.formatted())
                 }
             }
         }

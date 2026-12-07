@@ -72,12 +72,20 @@ struct ContentTabView: View {
                 // result has been rendered, subsequent reloads keep the grid
                 // mounted so it doesn't blink in/out — feedback comes from the
                 // small inline spinner in the bottom bar instead.
-                if tableVM.isLoadingContent, tableVM.contentResult == nil {
-                    ProgressView("Loading rows…")
+                if (tableVM.isLoadingContent || appVM.isLoadingStructure), tableVM.contentResult == nil {
+                    ProgressView(appVM.isLoadingStructure ? "Loading columns…" : "Loading rows…")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Theme.bg)
+                } else if tableVM.contentResult == nil,
+                          navigatorVM.selectedObject?.type.hasQueryableContent == true {
+                    ContentUnavailableView {
+                        Label("Rows unavailable", systemImage: "tablecells")
+                    } actions: {
+                        Button("Reload rows") { appVM.reloadContentPage() }
+                    }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if navigatorVM.selectedObject?.type.hasQueryableContent == true {
                 bottomBar
