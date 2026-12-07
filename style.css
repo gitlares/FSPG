@@ -7,6 +7,7 @@
     --line: #31312f;
     --accent: #abe364;
     --measure: 72rem;
+    --display-serif: "New York", Baskerville, Georgia, serif;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     background: var(--background);
     color: var(--ink);
@@ -119,12 +120,10 @@ pre b { color: var(--accent); }
 }
 .feature-compare { grid-column: span 7; }
 .feature-csv { grid-column: span 5; }
-.feature-transfer { grid-column: span 5; }
-.feature-diagram { grid-column: span 7; }
 .feature h3 {
     max-inline-size: 22ch;
     margin: 0;
-    font-family: "New York", Baskerville, Georgia, serif;
+    font-family: var(--display-serif);
     font-size: clamp(1.8rem, 3vw, 2.8rem);
     font-weight: 500;
     line-height: 1.06;
@@ -148,17 +147,73 @@ pre b { color: var(--accent); }
 .feature-example figcaption { color: var(--muted); font-size: .83rem; }
 .feature-example figcaption span { color: var(--ink); }
 .example-rows { margin: 0; font-size: .89rem; }
-.example-rows > div, .feature-example pre, .relation { border-block-start: 1px solid var(--line); }
+.example-rows > div, .feature-example pre { border-block-start: 1px solid var(--line); }
 .example-rows dd { margin: 0; color: var(--accent); }
 .feature-example pre { margin: 0; padding: .85rem; line-height: 1.65; }
-.relation { display: flex; flex-wrap: wrap; align-items: center; gap: .8rem; padding: .9rem; }
-.relation div { min-inline-size: 0; border: 1px solid var(--line); border-radius: .28rem; padding: .55rem .75rem; }
-.relation code { display: block; color: var(--muted); margin-block-start: .25rem; }
-.relation span { color: var(--accent); }
 .object-list { display: flex; flex-wrap: wrap; gap: .4rem; list-style: none; padding: 0; margin: 0; }
 .object-list li { color: var(--muted); border: 1px solid var(--line); border-radius: .25rem; padding: .34rem .52rem; font-size: .81rem; }
 .feature-notes { margin: 1.4rem 0 0; font-size: .9rem; }
 @media (max-width: 48rem) {
     .feature-grid { grid-template-columns: minmax(0, 1fr); }
     .feature { grid-column: auto; }
+}
+
+.accent-word {
+    font-family: var(--display-serif);
+    color: var(--accent);
+    font-weight: 500;
+}
+.feature-diagram {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, .82fr) minmax(0, 1.25fr);
+    gap: clamp(1.25rem, 4vw, 3.6rem);
+    align-items: center;
+}
+.diagram-copy { display: grid; gap: 1rem; }
+.diagram-copy h3 { font-size: clamp(2rem, 4vw, 3.65rem); }
+.diagram-example { color: var(--accent); }
+.diagram-example figcaption { align-items: center; border-bottom: 1px solid var(--line); }
+.relation-demo { display: block; width: 100%; height: auto; }
+.relation-box { fill: var(--background); stroke: var(--line); }
+.relation-rule { stroke: var(--line); }
+.relation-field { fill: #1c2614; }
+.relation-title { font-size: 16px; font-weight: 650; fill: var(--ink); }
+.relation-column, .relation-key { font: 13px ui-monospace, Menlo, monospace; fill: var(--ink); }
+.relation-key { fill: var(--accent); }
+.relation-path { fill: none; stroke: var(--accent); stroke-width: 2; }
+.relation-endpoint { fill: var(--accent); }
+.relation-multiplicity { font: 12px ui-monospace, Menlo, monospace; fill: var(--accent); }
+.relation-dot { fill: #efffd5; }
+.diagram-legend {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: .25rem 1rem;
+    padding: .65rem .85rem;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: .8rem;
+}
+.feature-index { padding-block-start: 2.25rem; }
+.feature-index dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 2rem; }
+.feature-index dl > div { border-top: 1px solid var(--line); padding-block-start: .8rem; }
+.feature-index dt { font-weight: 650; }
+.feature-index dd { margin: .35rem 0 0; color: var(--muted); font-size: .93rem; line-height: 1.55; }
+.feature-notes { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; max-inline-size: none; }
+@media (max-width: 48rem) {
+    .feature-diagram, .feature-index dl { grid-template-columns: minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .relation-dot { display: none; }
+}
+@media (min-width: 48.01rem) {
+    .feature-access {
+        grid-column: 1 / -1;
+        display: grid;
+        grid-template-columns: minmax(0, .82fr) minmax(0, 1.25fr);
+        column-gap: clamp(1.25rem, 4vw, 3.6rem);
+        align-items: start;
+    }
+    .feature-access .feature-example { grid-column: 2; grid-row: 1 / span 2; }
 }
