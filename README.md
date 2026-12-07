@@ -17,12 +17,21 @@
 
 </div>
 
-FSPG is an independently maintained fork of [SequelPG](https://github.com/mihailShumilov/SequelPG). Browse a table, inspect its keys, or review the SQL for a migration between two servers in one macOS app.
+FSPG is a free, open-source PostgreSQL client for Apple Silicon Macs and an independently maintained fork of [SequelPG](https://github.com/mihailShumilov/SequelPG). Use it to browse and edit data, prepare schema changes, or investigate relationships from an assistant you connect through MCP.
 
 | Working with data | Working with schemas |
 | --- | --- |
 | **Browse and edit** rows in a native grid. Follow a foreign key to its referenced row. | **Compare two schemas** across servers. Inspect changed keys and their dependencies before applying SQL. |
 | **[Import a CSV](#importing-csv)** to insert or update rows. Use a transaction to roll back on error. | **[Clone a database](#cloning-a-database)** into a new destination and watch the copy progress. |
+| **[Audit relationships](#ai-assistants-mcp)** for missing or duplicate key candidates. Verify candidates with bounded row counts. | **[Inspect dependencies](#ai-assistants-mcp)** on a table, column or key before changing it. |
+
+## Install or update Beta 3
+
+**New install.** Download and unzip [Beta 3](https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.3), then move FSPG.app to Applications. It requires Apple Silicon and macOS 14.4 or later. The app is signed ad hoc and has no Apple notarization, so macOS may require an extra approval on first launch. See [Apple’s installation guidance](https://support.apple.com/en-us/102445).
+
+**Already on Beta 2.** Choose **Check for Updates…** from the FSPG app menu. Sparkle verifies the signed update. Automatic checks can be turned off in Settings.
+
+Beta 3 (build 46) adds MCP dependency inspection, faster relationship audits and a guided audit workflow. See the [fork changelog](CHANGELOG.fork.md#010-beta3--build-46).
 
 ## Why this fork exists
 
@@ -32,7 +41,7 @@ Thank you to Mihail Shumilov and the original SequelPG contributors for the foun
 
 ## Project status and contributions
 
-We maintain this fork for our team's daily PostgreSQL work on macOS. We publish the source on `main`. The public beta is available for Apple Silicon on macOS 14.4 or later. The app is signed ad hoc and has no Apple notarization. Sparkle verifies signed beta updates, and automatic checks can be turned off in Settings. You can also build the app from source using the instructions below.
+We maintain FSPG for our team’s daily PostgreSQL work on macOS. The [source code](https://github.com/gitlares/FSPG) and [beta releases](https://github.com/gitlares/FSPG/releases) are public.
 
 Bug reports and focused pull requests are welcome. Use the [fork's issue tracker](https://github.com/gitlares/FSPG/issues) for reproduction steps or to discuss a larger change. For performance changes, include the workload and before-and-after measurements. See the [contribution guide](CONTRIBUTING.md) for the build, test and pull request workflow.
 
@@ -170,22 +179,22 @@ The [relationship audit skill](.agents/skills/fspg-relationship-audit/SKILL.md) 
 
 How it works:
 - The client starts the SequelPG executable with `--mcp-stdio`. That process only forwards messages to the running app over a private Unix socket (`~/Library/Application Support/SequelPG/mcp.sock`), and opens FSPG in the background when it isn't running. Passwords, SSH tunnels and connections stay inside the app.
-- MCP queries use their own sessions, so they never change the database or interrupt a query in your windows.
+- MCP queries use separate PostgreSQL sessions and read-only transactions. They run independently of queries in your app windows.
 - `run_query` runs exactly one `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW` or `EXPLAIN` statement in a `READ ONLY` transaction that is always rolled back, with a 30-second `statement_timeout` and up to 1000 rows. Everything else (`DO`, `CALL`, `COPY`, `SET`, maintenance commands, several statements at once) is rejected, and advisory locks a query takes are released afterwards.
 - Up to 4 tool calls run at once, and at most 6 database sessions stay open; idle ones close after 5 minutes.
 - The server switch, allowed clients and which connections are shared are stored in the Keychain, so another program can't turn them on by editing FSPG's preferences.
 
 Security notes:
-- Query results are sent to the assistant's model provider. Share only connections whose data you're allowed to send there.
+- FSPG sends MCP results to the client you approve. Depending on how you configure that client, it may send those results to a model provider. Share only data that client is allowed to process.
 - A read-only transaction is not a sandbox: functions with side effects (`pg_terminate_backend`, `dblink_exec`…) still run. Share connections that use a role with only the privileges the assistant needs, such as `SELECT` on your schemas. FSPG refuses superusers and members of `pg_execute_server_program`, `pg_write_server_files` and `pg_read_server_files`, unless you set the connection's MCP Access to **Read-only, allow superuser**. That option is meant for local development databases: an assistant can then do anything the role can.
 - The approval prompt uses the name the client reports about itself; it guards against surprises, not against software already running under your user account.
 
 ## Architecture Overview
 
-FSPG follows **MVVM** with strict layer boundaries:
+FSPG uses **MVVM** with SwiftUI for the workspace, AppKit for the data grid, and PostgresNIO for database connections. The PostgreSQL service includes modules for sessions, type decoding, CSV imports and schema comparison.
 
 ```
-Views (SwiftUI)
+Views (SwiftUI and AppKit)
   |
 ViewModels (@MainActor, @Observable)
   |
@@ -201,7 +210,7 @@ PostgresNIO (database driver)
 | `Models/`          | Data types: ConnectionProfile, QueryResult, etc.  |
 | `Services/`        | Database access, persistence, Keychain, MCP server |
 | `ViewModels/`      | UI state management, business logic               |
-| `Views/`           | SwiftUI views only; no direct DB or storage calls |
+| `Views/`           | SwiftUI views and AppKit components |
 | `Utilities/`       | Pure helpers: identifier quoting, logging          |
 
 ### Performance Choices
