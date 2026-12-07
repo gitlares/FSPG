@@ -49,3 +49,6 @@ Pods/
 # Test cluster generated keys/certs and local test results
 test-db/.generated/
 build/test-results/
+
+build/pg-tools-local/
+build/pg-tools-derived/
