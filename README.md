@@ -8,12 +8,20 @@ We liked [the original SequelPG](https://github.com/mihailShumilov/SequelPG) and
 
 Thank you to Mihail Shumilov and the original contributors for building SequelPG and sharing it under the MIT license. We hope to propose focused improvements upstream where they fit the project's direction.
 
+## Project status and contributions
+
+We maintain this fork for our team's daily PostgreSQL work on macOS. We publish the source on `main`. The app version and build number identify local builds. To run this fork, build it from source using the instructions below. We currently publish no GitHub Releases or signed app downloads.
+
+Bug reports and focused pull requests are welcome. Use the [fork's issue tracker](https://github.com/gitlares/SequelPG/issues) for reproduction steps or to discuss a larger change. For performance changes, include the workload and before-and-after measurements. See the [contribution guide](CONTRIBUTING.md) for the build, test and pull request workflow.
+
 See the [fork changelog](CHANGELOG.fork.md) for our changes and the [upstream changelog](CHANGELOG.md) for the inherited release history.
 
 ## Requirements
 
 - macOS 14.4 (Sonoma) or later. Liquid Glass requires macOS 26 or later.
-- Xcode with the macOS 26.1 SDK or later. This snapshot was verified with Xcode 27.2.
+- Xcode with the macOS 26.1 SDK or later. Local builds have been verified with Xcode 27.2.
+
+Database cloning requires local `pg_dump` and `psql` executables. In **Settings → Tools → PostgreSQL Client Tools**, you can choose the `bin` directory that contains them. For each tool, SequelPG checks the configured directory first, then Homebrew (including `libpq` and versioned PostgreSQL installations), Postgres.app, the EDB installer under `/Library/PostgreSQL`, and finally the app’s inherited `PATH`. If either tool is missing, cloning stops before connecting or creating the destination and identifies the missing executable.
 
 ## Build & Run
 
@@ -55,6 +63,7 @@ Or use **Cmd+U** in Xcode.
 - [x] Double-click cell editing through a type-aware editor sheet, saved immediately
 - [x] Insert (form with per-column type/default hints) and delete records (with cascade-delete prompt for FK violations)
 - [x] Schema editing (add/drop/rename columns, change types, toggle nullable — double-click to edit)
+- [x] Enable, disable or drop a trigger from Structure → Triggers
 - [x] Edit trigger timing, events, conditions and function calls in Structure → Triggers
 - [x] Index creation sheet
 - [x] SQL editor with syntax highlighting, autocompletion, native find bar, query formatter, and a configurable font
@@ -68,7 +77,8 @@ Or use **Cmd+U** in Xcode.
 - [x] Drop any database object from navigator context menu
 - [x] Edit and save function and procedure definitions, including trigger functions, with ⌘S
 - [x] Object Definition tab (DDL/source viewer for views, functions, sequences, types, etc.)
-- [x] Database-tools sheets: Extensions, Roles, SQL Function Library reference
+- [x] Inspect role attributes and memberships, and grant or revoke object privileges in Roles & Privileges
+- [x] Manage PostgreSQL extensions and browse the SQL Function Library
 - [x] Content filter bar (Cmd+F) with column/operator/value filtering and SQL preview
 - [x] Type-aware field editor (JSON, array, boolean, long text) in Inspector
 - [x] Connection status indicators
@@ -82,6 +92,8 @@ Or use **Cmd+U** in Xcode.
 Choose **File → Clone Database…**, select the source and destination connections, and enter a new database name. The connections may point to different PostgreSQL servers. The destination connection uses an existing database to run `CREATE DATABASE` and needs permission to create databases. The destination must run the same major PostgreSQL version or a newer one.
 
 SequelPG uses the configured PostgreSQL client tools `pg_dump` and `psql`. The window shows the current phase and live output for the schema and data being copied. The restore runs in a transaction. An error or cancellation after database creation may leave an empty database, which the result identifies. Existing databases cannot be used as the clone target.
+
+For password authentication, SequelPG gives `pg_dump` the source password and `psql` the destination password through each child process’s own `PGPASSWORD` environment variable. It clears any inherited `PGPASSWORD` before setting the value for that connection. The passwords are absent from the command-line arguments. The temporary SQL dump is stored in an owner-only directory (mode `0700`), which the app cleans up when the operation returns.
 
 The clone copies the source encoding, locale, schema, data, sequences, and large objects. Install any required extensions and locales on the destination server first. Object owners and grants are optional and require the corresponding destination roles. The destination uses its default tablespace. Server roles, database-level grants and settings, and replication publications and subscriptions are outside the scope of the copy.
 

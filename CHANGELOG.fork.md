@@ -24,7 +24,7 @@ Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/Seq
 - Keep small inactive pages cached and refetch pages exceeding an estimated 2 MiB on return. Tabs retain their filters, sort and page. In a synthetic 12-tab test with 200 large text rows per page, additional heap allocation fell from 112.7 MiB to 9.5 MiB. These figures measure the model, not the whole window.
 - Passed 763 macOS unit tests. Focused PostgreSQL 18.7 integration tests covered routine overloads, trigger replacement and rollback, and the Content edit/insert/delete round trip.
 
-## 0.4.0 · Build 35 · 2026-12-06
+## 0.4.0 · Internal build 35 · 2026-12-06
 
 Adds CSV import and updates, database cloning, and macOS workspace fixes.
 
@@ -36,6 +36,8 @@ Adds CSV import and updates, database cloning, and macOS workspace fixes.
 - Keep CSV changes in one transaction by default. With the option disabled, rows already saved are kept if an error stops processing, and the result reports how many were saved.
 
 ### Workspace and Structure
+
+- The fork retains the upstream actions to enable, disable or drop a trigger in Structure, and to inspect roles and grant or revoke object privileges in Roles & Privileges.
 
 - Keep the connected toolbar fixed above a full-width separator. Drag each divider independently while the opposite panel stays anchored and the center keeps a usable minimum width.
 - Fade the sidebar on the connections screen without repeatedly resizing the form. Keep the selected profile and unsaved edits while toggling it.
@@ -50,7 +52,7 @@ Adds CSV import and updates, database cloning, and macOS workspace fixes.
 - Verified sidebar filtering and refresh, column editing, and dragging each divider to both limits in the macOS app.
 - Verified from the macOS app that CSV updates skip unmatched rows and that a clone made through two independent PostgreSQL instances contains the expected data.
 
-## Initial development snapshot · 2026-12-06
+## Initial fork changes · 2026-12-06
 
 ### Performance
 
