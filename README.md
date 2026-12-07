@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-476918"></a>
 </p>
 
-<p><a href="https://gitlares.github.io/FSPG/">Website</a> · <a href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.2">Download Beta 2</a> · <a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
+<p><a href="https://gitlares.github.io/FSPG/">Website</a> · <a href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.3">Download Beta 3</a> · <a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
 
 </div>
 
@@ -32,7 +32,7 @@ Thank you to Mihail Shumilov and the original SequelPG contributors for the foun
 
 ## Project status and contributions
 
-We maintain this fork for our team's daily PostgreSQL work on macOS. We publish the source on `main`. The first public beta is available for Apple Silicon on macOS 14.4 or later. The app is signed ad hoc and has no Apple notarization. Sparkle verifies signed beta updates, and automatic checks can be turned off in Settings. You can also build the app from source using the instructions below.
+We maintain this fork for our team's daily PostgreSQL work on macOS. We publish the source on `main`. The public beta is available for Apple Silicon on macOS 14.4 or later. The app is signed ad hoc and has no Apple notarization. Sparkle verifies signed beta updates, and automatic checks can be turned off in Settings. You can also build the app from source using the instructions below.
 
 Bug reports and focused pull requests are welcome. Use the [fork's issue tracker](https://github.com/gitlares/FSPG/issues) for reproduction steps or to discuss a larger change. For performance changes, include the workload and before-and-after measurements. See the [contribution guide](CONTRIBUTING.md) for the build, test and pull request workflow.
 
