@@ -122,3 +122,46 @@ if ("IntersectionObserver" in window) {
     document.addEventListener("visibilitychange", updateTrace);
     updateTrace();
 }
+
+
+const mcpFlow = document.querySelector(".mcp-flow");
+const mcpReplay = mcpFlow.querySelector(".mcp-replay");
+const mcpPackets = mcpFlow.querySelectorAll(".mcp-packet");
+
+function playMCPFlow() {
+    if (!motion.matches) return;
+
+    mcpPackets.forEach((packet, index) => {
+        packet.getAnimations().forEach(animation => animation.cancel());
+        packet.animate([
+            { transform: "translateX(0)", opacity: 0 },
+            { transform: "translateX(10%)", opacity: 1, offset: 0.1 },
+            { transform: "translateX(90%)", opacity: 1, offset: 0.9 },
+            { transform: "translateX(100%)", opacity: 0 },
+        ], { duration: 550, delay: index * 550 });
+        packet.animate([
+            { transform: "translateX(100%)", opacity: 0 },
+            { transform: "translateX(90%)", opacity: 1, offset: 0.1 },
+            { transform: "translateX(10%)", opacity: 1, offset: 0.9 },
+            { transform: "translateX(0)", opacity: 0 },
+        ], { duration: 550, delay: 1320 + (mcpPackets.length - 1 - index) * 550 });
+    });
+}
+
+function updateMCPMotion() {
+    mcpReplay.hidden = !motion.matches;
+    if (!motion.matches) mcpPackets.forEach(packet => packet.getAnimations().forEach(animation => animation.cancel()));
+}
+
+updateMCPMotion();
+mcpReplay.addEventListener("click", playMCPFlow);
+motion.addEventListener("change", updateMCPMotion);
+
+if ("IntersectionObserver" in window) {
+    const mcpObserver = new IntersectionObserver(([entry]) => {
+        if (!entry.isIntersecting) return;
+        mcpObserver.disconnect();
+        playMCPFlow();
+    }, { threshold: 0.65 });
+    mcpObserver.observe(mcpFlow);
+}

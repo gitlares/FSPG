@@ -26,6 +26,7 @@ h2 { font-size: clamp(2.55rem, 5.1vw, 4.2rem); font-weight: 620; }
 h3 { font-size: 1.37rem; margin-bottom: .75rem; }
 .shell { width: min(var(--measure), calc(100% - 3.5rem)); margin-inline: auto; }
 .skip { position: fixed; top: 1rem; left: 1rem; padding: .65rem; background: var(--surface); z-index: 2; transform: translateY(-200%); }
+.skip:not(:focus) { clip-path: inset(50%); }
 .skip:focus { transform: none; }
 .masthead { display: flex; justify-content: space-between; align-items: center; gap: 1.25rem; min-height: 4.75rem; border-bottom: 1px solid var(--line); }
 .masthead a { text-decoration: none; }
@@ -194,6 +195,49 @@ pre b { color: var(--accent); }
     color: var(--muted);
     font-size: .8rem;
 }
+.mcp-flow { margin-block: 1.25rem; }
+.mcp-flow figcaption { align-items: center; min-height: 3.35rem; border-bottom: 1px solid var(--line); }
+.mcp-path {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(.9rem, .45fr) minmax(0, 1fr) minmax(.9rem, .45fr) minmax(0, 1fr);
+    align-items: start;
+    gap: .35rem;
+    padding: clamp(.75rem, 3vw, 1.85rem) .75rem;
+    text-align: center;
+}
+.mcp-path strong { font-size: clamp(.78rem, 2.25vw, 1.1rem); }
+.mcp-path small { display: block; margin-top: .3rem; color: var(--muted); line-height: 1.4; }
+.mcp-hop {
+    position: relative;
+    overflow: hidden;
+    height: 1.45rem;
+    display: grid;
+    align-items: center;
+}
+.mcp-hop::before { content: ""; height: 1px; background: var(--line); }
+.mcp-packet { position: absolute; inset-inline: 0 .45rem; opacity: 0; }
+.mcp-packet::before {
+    content: "";
+    position: absolute;
+    top: -.2rem;
+    inset-inline-start: 0;
+    width: .4rem;
+    height: .4rem;
+    border-radius: 50%;
+    background: var(--accent);
+}
+.mcp-reply {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .3rem .75rem;
+    max-width: none;
+    margin: 0;
+    padding: .65rem .85rem;
+    border-top: 1px solid var(--line);
+    font-size: .89rem;
+}
+.mcp-reply strong { color: var(--ink); }
+.mcp-reply code { color: var(--accent); }
 .feature-index { padding-block-start: 2.25rem; }
 .feature-index dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 2rem; }
 .feature-index dl > div { border-top: 1px solid var(--line); padding-block-start: .8rem; }

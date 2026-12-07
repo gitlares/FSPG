@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		C0A1E0D5F0074222A897BA39 /* SKILL.md in Resources */ = {isa = PBXBuildFile; fileRef = E47F8450DDED44C6BBF23E55; };
 		AA10000000000000000001 /* SequelPGApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000001; };
 		AA10000000000000000002 /* ConnectionProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000002; };
 		AA10000000000000000003 /* DBObject.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000003; };
@@ -157,6 +158,7 @@
 		5E9E9EB89A8C4DA387AF8096 /* MCPStdioBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD518E5AB7B146508FA7997F /* MCPStdioBridge.swift */; };
 		3FBD7911E1414D10B0860500 /* MCPToolbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9584DB7C78F7489ABB988951 /* MCPToolbox.swift */; };
 		38FB8817E0CE4510B54790F1 /* MCPRelationshipAudit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45FBD64D3BB14CE28402FD04 /* MCPRelationshipAudit.swift */; };
+		7C62873195F344908A30C8E9 /* MCPDependencyInspection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 079190B0814C4C0A8A7FB172 /* MCPDependencyInspection.swift */; };
 		298CA0FB7A25478C87FB29B4 /* MCPServerController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54AF09872A37417EBB67C74C /* MCPServerController.swift */; };
 		6124E3A54A434932B0B5AD4B /* MCPSessionPool.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFA0E616A9ED4D359C1A0713 /* MCPSessionPool.swift */; };
 		0E5C898C97D8415CA2E40365 /* MCPResultFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB6C972DBEA34406A73A0A3A /* MCPResultFormatter.swift */; };
@@ -187,6 +189,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		E47F8450DDED44C6BBF23E55 /* SKILL.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = ".agents/skills/fspg-relationship-audit/SKILL.md"; sourceTree = SOURCE_ROOT; };
 		AB10000000000000000001 /* SequelPGApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SequelPGApp.swift; sourceTree = "<group>"; };
 		AB10000000000000000002 /* ConnectionProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionProfile.swift; sourceTree = "<group>"; };
 		AB10000000000000000003 /* DBObject.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DBObject.swift; sourceTree = "<group>"; };
@@ -340,6 +343,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 		AD518E5AB7B146508FA7997F /* MCPStdioBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPStdioBridge.swift; sourceTree = "<group>"; };
 		9584DB7C78F7489ABB988951 /* MCPToolbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPToolbox.swift; sourceTree = "<group>"; };
 		45FBD64D3BB14CE28402FD04 /* MCPRelationshipAudit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPRelationshipAudit.swift; sourceTree = "<group>"; };
+		079190B0814C4C0A8A7FB172 /* MCPDependencyInspection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPDependencyInspection.swift; sourceTree = "<group>"; };
 		54AF09872A37417EBB67C74C /* MCPServerController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPServerController.swift; sourceTree = "<group>"; };
 		EFA0E616A9ED4D359C1A0713 /* MCPSessionPool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPSessionPool.swift; sourceTree = "<group>"; };
 		BB6C972DBEA34406A73A0A3A /* MCPResultFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MCPResultFormatter.swift; sourceTree = "<group>"; };
@@ -385,6 +389,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 				AC20000000000000000009 /* SequelPGTests */,
 				AC2000000000000000000A /* Products */,
 				394723EA09D743529361F3CA /* SequelPGIntegrationTests */,
+				E47F8450DDED44C6BBF23E55 /* SKILL.md */,
 			);
 			sourceTree = "<group>";
 		};
@@ -622,6 +627,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 				AD518E5AB7B146508FA7997F /* MCPStdioBridge.swift */,
 				9584DB7C78F7489ABB988951 /* MCPToolbox.swift */,
 				45FBD64D3BB14CE28402FD04 /* MCPRelationshipAudit.swift */,
+				079190B0814C4C0A8A7FB172 /* MCPDependencyInspection.swift */,
 				54AF09872A37417EBB67C74C /* MCPServerController.swift */,
 				EFA0E616A9ED4D359C1A0713 /* MCPSessionPool.swift */,
 				BB6C972DBEA34406A73A0A3A /* MCPResultFormatter.swift */,
@@ -754,6 +760,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 			files = (
 				AA1000000000000000001C /* Assets.xcassets in Resources */,
 				AA10000000000000000060 /* Fonts in Resources */,
+				C0A1E0D5F0074222A897BA39 /* SKILL.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -873,6 +880,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 				5E9E9EB89A8C4DA387AF8096 /* MCPStdioBridge.swift in Sources */,
 				3FBD7911E1414D10B0860500 /* MCPToolbox.swift in Sources */,
 				38FB8817E0CE4510B54790F1 /* MCPRelationshipAudit.swift in Sources */,
+				7C62873195F344908A30C8E9 /* MCPDependencyInspection.swift in Sources */,
 				298CA0FB7A25478C87FB29B4 /* MCPServerController.swift in Sources */,
 				6124E3A54A434932B0B5AD4B /* MCPSessionPool.swift in Sources */,
 				0E5C898C97D8415CA2E40365 /* MCPResultFormatter.swift in Sources */,

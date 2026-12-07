@@ -2,6 +2,19 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 2026-12-07 · MCP dependency inspection and website
+
+### MCP
+
+- Add `inspect_dependencies` for tables, columns, and keys. It reports direct PostgreSQL catalog dependencies visible to the shared role, including referencing foreign keys and views, with pagination for large results.
+- Speed up `audit_relationships` by looking up candidate target tables by name. In a 473-table schema, the original tool reached its eight-second timeout. The optimized SQL returned the first page through MCP in about 0.78 seconds and matched an independent catalog review.
+- Add a relationship audit skill and a bundled MCP prompt. The workflow walks the assistant through discovery, pagination, catalog verification, and bounded row counts in read-only transactions.
+
+### Website
+
+- Explain the MCP tools and illustrate the round trip between the assistant, FSPG, and PostgreSQL. The animation can be replayed with the keyboard and respects Reduce Motion.
+- Use the original green background with a black symbol and rounded corners in the header and favicon.
+
 ## 0.1.0-beta.2 · Build 45
 
 - Audit PostgreSQL relationships from MCP. The read-only report identifies existing foreign keys, their validation status, equivalent constraints for review, and candidates for missing single-column foreign keys. Optional row checks return counts of matches, missing references and nulls.

@@ -58,13 +58,14 @@ enum MCPRelationshipAudit {
 
     /// Candidate discovery is intentionally conservative. Exact catalog type
     /// and collation are required, and target keys must be valid, unconditional,
-    /// immediate single-column unique indexes. Metadata is kept flat for paging.
+    /// immediate single-column unique indexes. Derive target table names from
+    /// the source column so lookups can use the catalogs' name indexes.
     private static func catalogSQL(schema: String, table: String?, offset: Int) -> String {
         let schemaValue = quoteLiteral(.text(schema))
         let sourceFilter = table.map { "WHERE relname = \(quoteLiteral(.text($0)))" } ?? ""
         return """
         WITH relations AS (
-            SELECT c.oid, n.nspname, c.relname, c.relrowsecurity
+            SELECT c.oid, c.relnamespace, n.nspname, c.relname, c.relrowsecurity
             FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE c.relkind IN ('r', 'p')
@@ -110,19 +111,10 @@ enum MCPRelationshipAudit {
                 JOIN pg_catalog.pg_attribute sa ON sa.attrelid = c.conrelid AND sa.attnum = k.source_attnum
                 JOIN pg_catalog.pg_attribute ta ON ta.attrelid = c.confrelid AND ta.attnum = k.target_attnum
             ) cols
-        ), target_keys AS (
-            SELECT DISTINCT dst.oid, dst.nspname, dst.relname, dst.relrowsecurity,
-                   a.attname, a.atttypid, a.attcollation
-            FROM schema_tables dst
-            JOIN pg_catalog.pg_index i ON i.indrelid = dst.oid
-            JOIN pg_catalog.pg_attribute a ON a.attrelid = dst.oid AND a.attnum = i.indkey[0]
-            WHERE i.indisunique AND i.indisvalid AND i.indimmediate
-              AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL
-              AND a.attname IN ('id', 'uuid') AND NOT a.attisdropped
         ), candidates AS (
             SELECT 'possible_missing' AS kind,
                    src.nspname AS source_schema, src.relname AS source_table,
-                   dst.nspname AS target_schema, dst.relname AS target_table,
+                   src.nspname AS target_schema, dst.relname AS target_table,
                    ARRAY[a.attname::text] AS source_columns, ARRAY[dst.attname::text] AS target_columns,
                    pg_catalog.format_type(a.atttypid, NULL) AS data_type,
                    a.atttypid IN \(sampleTypeOIDs) AS sample_supported,
@@ -133,15 +125,24 @@ enum MCPRelationshipAudit {
                    count(*) OVER (PARTITION BY src.oid, a.attnum) AS candidate_targets
             FROM sources src
             JOIN pg_catalog.pg_attribute a ON a.attrelid = src.oid AND a.attnum > 0 AND NOT a.attisdropped
-            JOIN target_keys dst ON dst.oid <> src.oid
-                AND dst.atttypid = a.atttypid AND dst.attcollation = a.attcollation
-                AND a.attname::text IN (
-                    dst.relname::text || '_' || dst.attname::text,
-                    pg_catalog.regexp_replace(dst.relname::text, 's$', '') || '_' || dst.attname::text
-                )
+            CROSS JOIN LATERAL pg_catalog.regexp_match(a.attname::text, '^(.*)_(id|uuid)$') AS name_parts(parts)
+            CROSS JOIN LATERAL (
+                SELECT DISTINCT d.relname, d.relrowsecurity, key.attname
+                FROM pg_catalog.pg_class d
+                JOIN pg_catalog.pg_attribute key ON key.attrelid = d.oid
+                    AND key.attname = name_parts.parts[2]::name
+                JOIN pg_catalog.pg_index i ON i.indrelid = d.oid AND i.indkey[0] = key.attnum
+                WHERE d.relnamespace = src.relnamespace
+                  AND d.relname IN (name_parts.parts[1]::name, (name_parts.parts[1] || 's')::name)
+                  AND d.oid <> src.oid AND d.relkind IN ('r', 'p')
+                  AND pg_catalog.has_table_privilege(d.oid, 'SELECT')
+                  AND key.atttypid = a.atttypid AND key.attcollation = a.attcollation AND NOT key.attisdropped
+                  AND i.indisunique AND i.indisvalid AND i.indimmediate
+                  AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL
+            ) dst
             WHERE NOT EXISTS (
                 SELECT 1 FROM pg_catalog.pg_constraint f
-                WHERE f.contype = 'f' AND f.conrelid = src.oid AND a.attnum = ANY(f.conkey)
+                WHERE f.conrelid = src.oid AND f.contype = 'f' AND a.attnum = ANY(f.conkey)
             )
         ), findings AS (
             SELECT * FROM existing

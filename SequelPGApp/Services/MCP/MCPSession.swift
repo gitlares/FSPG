@@ -98,7 +98,15 @@ actor MCPSession {
     static let instructions = """
     SequelPG exposes the user's saved PostgreSQL connections. Call list_connections first and pass a \
     connection's id to the other tools. Queries run in read-only transactions with a row limit.
+    For foreign key audits, use audit_relationships and verify priority findings with describe_table. \
+    Select the fspg-relationship-audit prompt for the full workflow.
     """
+
+    private static let relationshipAuditPrompt: JSONValue = [
+        "name": "fspg-relationship-audit",
+        "title": "Audit PostgreSQL relationships",
+        "description": "Review foreign keys and verify findings with read-only evidence.",
+    ]
 
     /// Handles one line of input. Returns once the message is dispatched —
     /// tool calls finish (and reply) in the background.
@@ -144,6 +152,10 @@ actor MCPSession {
             await reply(id: id, result: ["tools": .array(handler.tools.map(\.json))])
         case "tools/call":
             await startToolCall(id: id, params: params)
+        case "prompts/list":
+            await reply(id: id, result: ["prompts": .array([Self.relationshipAuditPrompt])])
+        case "prompts/get":
+            await getPrompt(id: id, name: params["name"]?.stringValue)
         default:
             await send(MCPProtocol.errorResponse(
                 id: id,
@@ -196,10 +208,30 @@ actor MCPSession {
         }
         return [
             "protocolVersion": .string(MCPProtocol.negotiate(params["protocolVersion"]?.stringValue)),
-            "capabilities": ["tools": ["listChanged": false]],
+            "capabilities": ["tools": ["listChanged": false], "prompts": ["listChanged": false]],
             "serverInfo": ["name": "SequelPG", "title": "FS Postgree", "version": .string(MCPProtocol.serverVersion)],
             "instructions": .string(Self.instructions),
         ]
+    }
+
+    private func getPrompt(id: JSONValue, name: String?) async {
+        guard name == Self.relationshipAuditPrompt["name"]?.stringValue else {
+            await send(MCPProtocol.errorResponse(
+                id: id, code: MCPProtocol.ErrorCode.invalidParams, message: "Unknown prompt name"
+            ).encodedLine())
+            return
+        }
+        guard let url = Bundle.main.url(forResource: "SKILL", withExtension: "md"),
+              let workflow = try? String(contentsOf: url, encoding: .utf8)
+        else {
+            await send(MCPProtocol.errorResponse(
+                id: id, code: MCPProtocol.ErrorCode.internalError, message: "Relationship audit workflow unavailable"
+            ).encodedLine())
+            return
+        }
+        await reply(id: id, result: [
+            "messages": [["role": "user", "content": ["type": "text", "text": .string(workflow)]]],
+        ])
     }
 
     private func startToolCall(id: JSONValue, params: [String: JSONValue]) async {

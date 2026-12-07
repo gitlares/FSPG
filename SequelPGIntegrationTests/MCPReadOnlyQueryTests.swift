@@ -228,6 +228,59 @@ final class MCPReadOnlyQueryTests: IntegrationTestCase {
         XCTAssertTrue(denied.isError, denied.text)
     }
 
+    func testDependencyInspectionScopesByTableColumnAndKey() async throws {
+        let writer = try await connect()
+        let schema = try await makeScratchSchema(on: writer)
+        let restricted = try await makeScratchSchema(on: writer)
+        let q = quoteIdent(schema)
+        let hidden = quoteIdent(restricted)
+        _ = try await writer.exec("CREATE TABLE \(q).parent (id int PRIMARY KEY, token int UNIQUE, note text)")
+        _ = try await writer.exec("CREATE TABLE \(q).child (parent_id int REFERENCES \(q).parent(id))")
+        _ = try await writer.exec("CREATE TABLE \(q).other (parent_token int REFERENCES \(q).parent(token))")
+        _ = try await writer.exec("CREATE VIEW \(q).notes AS SELECT note FROM \(q).parent")
+        _ = try await writer.exec("CREATE VIEW \(hidden).private_view AS SELECT id FROM \(q).parent")
+        _ = try await writer.exec("GRANT USAGE ON SCHEMA \(q) TO sp_readonly")
+        _ = try await writer.exec("GRANT SELECT ON ALL TABLES IN SCHEMA \(q) TO sp_readonly")
+
+        let keychain = InMemoryKeychainService()
+        let suite = "MCPDependencyInspection.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profile = TestCluster.profile(.pg18, role: .readonly)
+        try keychain.save(password: TestCluster.password(.readonly) ?? "", forKey: profile.keychainKey)
+        let store = ConnectionStore(defaults: defaults)
+        store.save([profile])
+        let authorization = MCPAuthorizationStore(keychain: keychain)
+        authorization.setAccess(.readOnly, for: profile.id)
+        let pool = MCPSessionPool(keychain: keychain)
+        addTeardownBlock { await pool.closeAll() }
+        let toolbox = MCPToolbox(store: store, authorization: authorization, pool: pool)
+
+        func inspect(_ arguments: [String: JSONValue] = [:]) async throws -> [String] {
+            let scope: [String: JSONValue] = ["connection": .string(profile.id.uuidString), "schema": .string(schema), "table": "parent"]
+            let result = await toolbox.callTool("inspect_dependencies", arguments: scope.merging(arguments) { _, new in new }, client: nil)
+            XCTAssertFalse(result.isError, result.text)
+            let report = try JSONDecoder().decode(JSONValue.self, from: Data(result.text.utf8))
+            guard case let .array(items)? = report["dependencies"] else { throw ToolError("Missing dependencies") }
+            return items.compactMap { $0["identity"]?.stringValue }
+        }
+
+        let table = try await inspect()
+        XCTAssertTrue(table.contains { $0.contains("child_parent_id_fkey") })
+        XCTAssertTrue(table.contains { $0.contains("other_parent_token_fkey") })
+        XCTAssertTrue(table.contains { $0.contains(".notes") })
+        XCTAssertFalse(table.contains { $0.contains("private_view") })
+
+        let column = try await inspect(["column": "note"])
+        XCTAssertTrue(column.contains { $0.contains(".notes") })
+        XCTAssertFalse(column.contains { $0.contains("_fkey") })
+
+        let key = try await inspect(["key": "parent_pkey"])
+        XCTAssertTrue(key.contains { $0.contains("child_parent_id_fkey") })
+        XCTAssertFalse(key.contains { $0.contains("other_parent_token_fkey") })
+        XCTAssertFalse(key.contains { $0.contains(".notes") })
+    }
+
     /// No session of this user is left `idle in transaction`.
     private func assertNoIdleTransactions(
         _ client: DatabaseClient,

@@ -182,6 +182,7 @@ final class MCPSessionTests: XCTestCase {
         XCTAssertEqual(reply["result"]?["protocolVersion"], "2025-03-26")
         XCTAssertEqual(reply["result"]?["serverInfo"]?["name"], "SequelPG")
         XCTAssertNotNil(reply["result"]?["capabilities"]?["tools"])
+        XCTAssertEqual(reply["result"]?["capabilities"]?["prompts"]?["listChanged"], false)
         let client = await session.client
         XCTAssertEqual(client, MCPClientInfo(name: "tester", version: "9"))
     }
@@ -213,6 +214,26 @@ final class MCPSessionTests: XCTestCase {
         let call = messages.first { $0["id"] == 3 }
         XCTAssertEqual(call?["result"]?["isError"], false)
         XCTAssertEqual(call?["result"]?["content"], [["type": "text", "text": "c:hi"]])
+    }
+
+    func testPromptsListAndRetrieveBundledAuditWorkflow() async throws {
+        let (session, outbox) = makeSession()
+        await send(session, ["jsonrpc": "2.0", "id": 1, "method": "prompts/list"])
+        await send(session, ["jsonrpc": "2.0", "id": 2, "method": "prompts/get", "params": [
+            "name": "fspg-relationship-audit",
+        ]])
+        await send(session, ["jsonrpc": "2.0", "id": 3, "method": "prompts/get", "params": ["name": "missing"]])
+
+        let replies = await outbox.waitForCount(3)
+        guard case let .array(prompts)? = replies[0]["result"]?["prompts"],
+              case let .array(messages)? = replies[1]["result"]?["messages"]
+        else { return XCTFail("Missing prompt list or messages") }
+        XCTAssertEqual(prompts.compactMap { $0["name"]?.stringValue }, ["fspg-relationship-audit"])
+        XCTAssertEqual(messages.first?["role"], "user")
+        let workflow = try XCTUnwrap(messages.first?["content"]?["text"]?.stringValue)
+        XCTAssertTrue(workflow.contains("`audit_relationships`"))
+        XCTAssertTrue(workflow.contains("`next_offset`"))
+        XCTAssertEqual(replies[2]["error"]?["code"], .int(MCPProtocol.ErrorCode.invalidParams))
     }
 
     func testErrorsForUnknownMethodToolAndBadJSON() async {

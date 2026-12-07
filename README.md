@@ -160,9 +160,13 @@ FSPG can serve the connections you choose to AI assistants that support the [Mod
 3. In **Settings → MCP → Connect a Client**, click **Add** next to Claude Code, Claude Desktop or Cursor. For other stdio clients, use **MCP → Copy JSON Config**. **MCP → Server Status & Connection…** shows the exact executable path and argument. With the app in Applications, the command is `/Applications/FSPG.app/Contents/MacOS/SequelPG --mcp-stdio`. The local connection uses a Unix socket and has no TCP port.
 4. The first time a client calls a tool, FSPG asks whether to allow it. Allowed clients are listed in Settings, where you can revoke them.
 
-Tools: `list_connections`, `list_databases`, `list_schemas`, `list_objects`, `describe_table`, `get_ddl`, `run_query`, `explain_query`, `audit_relationships`.
+Tools: `list_connections`, `list_databases`, `list_schemas`, `list_objects`, `describe_table`, `get_ddl`, `run_query`, `explain_query`, `audit_relationships`, `inspect_dependencies`.
 
 `audit_relationships` reports existing foreign keys, their validation status, exact duplicate candidates, and possible missing single-column foreign keys inferred from names, compatible types and unique targets in the selected schema. Pass `table` to scope the referencing table or `sample_rows` to check up to 500 rows per eligible relationship. Row checks report counts only, skip row-level security and unsupported key types, and check up to five relationships per page. Use `next_offset` to fetch more findings. Treat missing keys and redundancy as review candidates.
+
+`inspect_dependencies` checks a table before a schema change. Pass `column` or `key` (the PostgreSQL constraint or unique index name) to narrow the inspection. It returns direct catalog dependencies visible to the shared role, with foreign key definitions where available. Follow `next_offset` when present. Review indirect dependencies, dynamic SQL and application code separately.
+
+The [relationship audit skill](.agents/skills/fspg-relationship-audit/SKILL.md) guides compatible agents through discovery, pagination, catalog verification, and bounded sampling. MCP clients that support prompts can select **Audit PostgreSQL relationships** (`fspg-relationship-audit`). The prompt returns the workflow bundled with FSPG.
 
 How it works:
 - The client starts the SequelPG executable with `--mcp-stdio`. That process only forwards messages to the running app over a private Unix socket (`~/Library/Application Support/SequelPG/mcp.sock`), and opens FSPG in the background when it isn't running. Passwords, SSH tunnels and connections stay inside the app.

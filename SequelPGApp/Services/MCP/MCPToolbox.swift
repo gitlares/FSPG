@@ -24,6 +24,7 @@ struct MCPToolbox: MCPToolHandling {
         [
             Self.listConnections, Self.listDatabases, Self.listSchemas, Self.listObjects,
             Self.describeTable, Self.getDDL, Self.runQuery, Self.explainQuery, Self.auditRelationships,
+            Self.inspectDependencies,
         ]
     }
 
@@ -47,6 +48,7 @@ struct MCPToolbox: MCPToolHandling {
             case Self.describeTable.name: return try await describeTable(args)
             case Self.getDDL.name: return try await getDDL(args)
             case Self.runQuery.name: return try await runQuery(args)
+            case Self.inspectDependencies.name: return try await inspectDependencies(args)
             case Self.auditRelationships.name: return try await auditRelationships(args)
             case Self.explainQuery.name: return try await explainQuery(args)
             default: return .error("Unknown tool: \(name)")
@@ -203,6 +205,23 @@ struct MCPToolbox: MCPToolHandling {
                 ],
             ],
             required: ["connection", "schema"]
+        )
+    )
+
+    static let inspectDependencies = MCPTool(
+        name: "inspect_dependencies",
+        title: "Inspect PostgreSQL dependencies",
+        description: "Use before changing a table, column, or key. Reports direct catalog dependencies "
+            + "visible to the shared role, including referencing foreign keys and dependent views. Read-only.",
+        inputSchema: schema(
+            [
+                "connection": connectionProperty, "database": databaseProperty, "schema": schemaProperty,
+                "table": ["type": "string", "description": "Exact table or view name."],
+                "column": ["type": "string", "description": "Exact column name. Omit key when using column."],
+                "key": ["type": "string", "description": "Exact key constraint or unique index name. Omit column."],
+                "offset": ["type": "integer", "minimum": 0, "maximum": 100000, "description": "Resume at next_offset."],
+            ],
+            required: ["connection", "schema", "table"]
         )
     )
 
@@ -371,6 +390,23 @@ struct MCPToolbox: MCPToolHandling {
         let sampleRows = min(max(args.int("sample_rows") ?? 0, 0), 500)
         let report = try await MCPRelationshipAudit.run(
             on: session(args), schema: schema, table: args.string("table"), offset: offset, sampleRows: sampleRows
+        )
+        return MCPToolResult(text: report)
+    }
+
+    private func inspectDependencies(_ args: Arguments) async throws -> MCPToolResult {
+        let schema = try args.requiredString("schema")
+        let table = try args.requiredString("table")
+        let target: MCPDependencyInspection.Target
+        switch (args.string("column"), args.string("key")) {
+        case (nil, nil): target = .table
+        case let (column?, nil): target = .column(column)
+        case let (nil, key?): target = .key(key)
+        case (_?, _?): throw ToolError("Pass either column or key, or omit both to inspect the table.")
+        }
+        let offset = min(max(args.int("offset") ?? 0, 0), 100000)
+        let report = try await MCPDependencyInspection.run(
+            on: session(args), schema: schema, table: table, target: target, offset: offset
         )
         return MCPToolResult(text: report)
     }
