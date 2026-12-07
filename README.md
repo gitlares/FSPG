@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-476918"></a>
 </p>
 
-<p><a href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.1">Download Beta 1</a> · <a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
+<p><a href="https://gitlares.github.io/FSPG/">Website</a> · <a href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.1">Download Beta 1</a> · <a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
 
 </div>
 
