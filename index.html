@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#000000">
+    <meta name="description" content="FS Postgree is a free native PostgreSQL client for Mac with schema comparison, transactional CSV updates and database cloning.">
+    <title>FS Postgree — Native PostgreSQL Client for Mac</title>
+    <link rel="icon" href="assets/fspg.png">
+    <link rel="stylesheet" href="style.css">
+    <script defer src="showcase.js"></script>
+</head>
+<body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="shell masthead">
+        <a class="brand" href="./"><img src="assets/fspg.png" width="32" height="32" alt="">FS Postgree</a>
+        <nav aria-label="Main">
+            <a href="#workspace">Workspace</a>
+            <a href="#features">Features</a>
+            <a href="#install">Install</a>
+        </nav>
+        <a class="repo-link" href="https://github.com/gitlares/FSPG">GitHub ↗</a>
+    </header>
+    <main id="main">
+        <section class="hero shell" aria-labelledby="title">
+            <h1 id="title">PostgreSQL<br>for your Mac.</h1>
+            <div class="hero-intro">
+                <p>A native workspace for writing SQL, browsing data and reviewing schema changes across servers.</p>
+                <a class="button primary" href="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.1/FSPG-0.1.0-beta.1-macos-arm64.zip">Download Beta 1 <span aria-hidden="true">↓</span></a>
+                <p class="requirement">Apple Silicon · macOS 14.4+ · Free &amp; open source</p>
+            </div>
+        </section>
+        <section id="workspace" class="shell workspace" aria-label="See the FSPG workspace">
+            <nav class="view-links" aria-label="Workspace screenshots">
+                <a href="#view-content">Content</a>
+                <a href="#view-query">Query</a>
+                <a href="#view-structure">Structure</a>
+                <a href="#view-diagram">Diagram</a>
+            </nav>
+            <div class="views">
+                <figure id="view-content" class="view">
+                    <img src="assets/content.webp" width="1600" height="950" fetchpriority="high" alt="FSPG Content view with a customer table, filter controls and object inspector">
+                    <figcaption><strong>Content</strong><span>Filter and edit data in a native grid without leaving the table.</span><a class="full-image" href="assets/content.webp" aria-label="Open full-size content screenshot">Full size ↗</a></figcaption>
+                </figure>
+                <figure id="view-query" class="view">
+                    <img src="assets/query.webp" width="1600" height="950" loading="lazy" alt="FSPG query editor in dark mode with a customer and order count in the results grid">
+                    <figcaption><strong>Query</strong><span>Write SQL, inspect execution plans and revisit your query history.</span><a class="full-image" href="assets/query.webp" aria-label="Open full-size query screenshot">Full size ↗</a></figcaption>
+                </figure>
+                <figure id="view-structure" class="view">
+                    <img src="assets/structure.webp" width="1600" height="950" loading="lazy" alt="FSPG Structure view with editable columns above a resizable indexes pane">
+                    <figcaption><strong>Structure</strong><span>Change column types and defaults, then inspect indexes, constraints and triggers.</span><a class="full-image" href="assets/structure.webp" aria-label="Open full-size structure screenshot">Full size ↗</a></figcaption>
+                </figure>
+                <figure id="view-diagram" class="view">
+                    <img src="assets/diagram.webp" width="1600" height="950" loading="lazy" alt="FSPG Diagram connecting orders.customer_id to customers.id">
+                    <figcaption><strong>Diagram</strong><span>Follow foreign keys to the exact columns and see cardinality and optionality.</span><a class="full-image" href="assets/diagram.webp" aria-label="Open full-size diagram screenshot">Full size ↗</a></figcaption>
+                </figure>
+            </div>
+        </section>
+        <section id="features" class="shell section">
+            <div class="section-intro">
+                <h2>From local development<br>to staging.</h2>
+                <p>Inspect what changed, review the SQL and move data with workflows built for PostgreSQL.</p>
+            </div>
+            <div class="workflows">
+                <article>
+                    <h3>Compare schemas</h3>
+                    <p>Choose schemas on the same server or across servers. Inspect differences in tables, columns, indexes and constraints. Include dependent foreign keys and review the ordered SQL before applying it in one transaction.</p>
+                    <pre aria-label="Example migration SQL"><code><b>ALTER TABLE</b> staging.orders
+  <b>ADD COLUMN</b> reference text;</code></pre>
+                </article>
+                <article id="move-data">
+                    <h3>Import or update from CSV</h3>
+                    <p>Match file headers to table columns, choose the key for matching existing rows, and review the mapping. Transactions are on by default so errors can roll back the operation.</p>
+                    <p class="example"><kbd>CSV headers</kbd><span aria-hidden="true">→</span><kbd>Column mapping</kbd><span aria-hidden="true">→</span><kbd>Insert / update</kbd></p>
+                </article>
+                <article>
+                    <h3>Clone a database</h3>
+                    <p>Copy schema and data to a new database on the same or another server. Follow export and restore progress. Bundled PostgreSQL clients cover versions 15–19.</p>
+                    <p class="example"><kbd>Source</kbd><span aria-hidden="true">→</span><kbd>pg_dump</kbd><span aria-hidden="true">→</span><kbd>psql</kbd><span aria-hidden="true">→</span><kbd>Destination</kbd></p>
+                </article>
+            </div>
+        </section>
+        <section class="shell section toolkit">
+            <div class="section-intro">
+                <h2>The everyday toolkit.</h2>
+                <p>Connections, SQL, data editing and PostgreSQL administration in the same workspace.</p>
+            </div>
+                <details>
+                        <summary>Migration SQL</summary>
+                        <pre><code><b>ALTER TABLE</b> public.orders
+  <b>ADD COLUMN</b> reference text;</code></pre>
+                    </details>
+                    <div class="target">
+                        Destination <strong>staging / public</strong>
+                    </div>
+                </figure>
+            </section>
+            <section class="fork">
+                <div class="wrap">
+                    <h2>What the fork adds</h2>
+                    <dl class="ledger">
+                        <dt>Compare schemas</dt>
+                        <dd>
+                            Compare columns, tables, indexes and constraints
+                            across servers. Inspect referencing foreign keys,
+                            include related changes and review the ordered SQL.
+                            Apply in one transaction, with a fresh check on the
+                            destination.
+                        </dd>
+                        <dt>Clone a database</dt>
+                        <dd>
+                            Copy schema and data into a new database on the same
+                            or another server. Follow the live log through
+                            export and restore. The self-contained build checks
+                            server versions and selects compatible PostgreSQL
+                            15–19 client tools.
+                        </dd>
+                        <dt>Import or update from CSV</dt>
+                        <dd>
+                            Match headers to columns, adjust mappings and skip
+                            fields. Insert new rows or update by selected match
+                            columns. Transactions are on by default. Unmatched
+                            rows are reported and ambiguous matches are
+                            rejected.
+                        </dd>
+                        <dt>Trace relationships</dt>
+                        <dd>
+                            Follow a connector from column to column, including
+                            composite foreign keys. The diagram distinguishes
+                            one-to-one, one-to-many and optional relationships.
+                            Pinch to zoom around the pointer.
+                        </dd>
+                        <dt>Edit PostgreSQL objects</dt>
+                        <dd>
+                            Choose built-in or user-defined types with search.
+                            Edit length, precision and scale inline. Change
+                            trigger timing, events, conditions and function
+                            calls, or edit a routine by signature and save with
+                            ⌘S.
+                        </dd>
+                        <dt>Browse larger tables</dt>
+                        <dd>
+                            See the first page while the row count runs in the
+                            background. Native grid cells are reused, JSON
+                            previews are formatted off the main thread and
+                            inactive tabs retain their filters and sort order.
+                        </dd>
+                    </dl>
+                    <a
+                        href="https://github.com/gitlares/FSPG/blob/main/CHANGELOG.fork.md"
+                        >Read the fork changelog and performance measurements
+                        ↗</a
+                    >
+                </div>
+            </section>
+            <section id="features" class="wrap catalog">
+                <h2>The workspace</h2>
+                <p>
+                    Five views share one toolbar: Structure, Content,
+                    Definition, Query and Diagram. Switch with ⌘1–⌘5. Open a
+                    section below for the tools in each workflow.
+                </p>
+                <details>
+                    <summary>Connections &amp; navigation</summary>
+                    <p>
+                        Create, edit, test and switch saved connections. Open
+                        several databases in one navigator or use native Mac
+                        tabs and windows. Filter 17 object categories, check
+                        connection status and refresh the schema tree
+                        independently of the current table.
+                    </p>
+                    <p>
+                        Passwords live in Keychain. Connect over SSH with a key
+                        or password and choose from five SSL modes, including
+                        Verify-CA and Verify-Full.
+                    </p>
+                </details>
+                <details>
+                    <summary>Table data, filters &amp; inspector</summary>
+                    <p>
+                        Page through 50, 100 or 200 rows. Sort, select multiple
+                        rows, insert with type and default hints, or delete with
+                        a cascade prompt when foreign keys intervene.
+                        Double-click to edit values, including JSON, arrays and
+                        booleans.
+                    </p>
+                    <p>
+                        Combine column filters with ILIKE, IN or BETWEEN and
+                        preview the SQL. Inspect object details and row values
+                        in a resizable panel that remembers its width. The
+                        toolbar stays fixed as panels open and close, with
+                        Liquid Glass on supported Macs.
+                    </p>
+                </details>
+                <details>
+                    <summary>
+                        Structure, definitions &amp; administration
+                    </summary>
+                    <p>
+                        Inspect columns, indexes, constraints, triggers and
+                        partitions in resizable panes. Add, rename or drop
+                        columns, change types, edit defaults and nullability,
+                        create indexes or rename them inline. Inspect DDL for
+                        views, functions and other objects.
+                    </p>
+                    <p>
+                        Create databases, schemas, tables, views, functions,
+                        sequences, types and domains from the navigator, or drop
+                        objects from their context menu. Inspect roles and
+                        memberships, grant or revoke object privileges, manage
+                        extensions, and enable, disable or drop triggers.
+                    </p>
+                </details>
+                <details>
+                    <summary>SQL editor, query plans &amp; history</summary>
+                    <p>
+                        Write SQL with line numbers, syntax highlighting,
+                        schema-aware completion, native Find, formatting and a
+                        configurable font. Browse the SQL Function Library. Run,
+                        stop, EXPLAIN or EXPLAIN ANALYZE a query and inspect its
+                        results, messages and execution time.
+                    </p>
+                    <p>
+                        Review both user and system statements in query history.
+                        Query execution has a configurable timeout and a result
+                        row cap.
+                    </p>
+                </details>
+                <details>
+                    <summary>Diagrams, import &amp; export</summary>
+                    <p>
+                        Arrange schema tables, restore saved layouts, or export
+                        a diagram as PNG, PDF or SVG. Export grid results
+                        incrementally as CSV or JSON, export a database dump, or
+                        import a SQL file. For CSV row updates and cross-server
+                        clones, see Move data below.
+                    </p>
+                </details>
+                <details>
+                    <summary>AI assistants through MCP</summary>
+                    <p>
+                        Choose which connections to share with Claude Code,
+                        Claude Desktop, Cursor or another MCP client. Approve
+                        clients individually, browse schema metadata and run
+                        read-only queries using the privileges of the shared
+                        role. Revoke access in Settings.
+                    </p>
+                </details>
+
+        </section>
+        <section id="install" class="shell section install">
+            <div>
+                <h2>Try the beta.</h2>
+                <p>Extract the ZIP and move FSPG.app to Applications. This ad-hoc signed beta has no Apple notarization. If macOS blocks the download, follow Apple’s instructions for opening the app.</p>
+                <p>Sparkle checks for signed updates. You can turn off automatic checks in Settings.</p>
+                <div class="actions">
+                    <a class="button primary" href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.1">Release notes &amp; download</a>
+                    <a href="https://support.apple.com/en-us/102445">macOS installation help</a>
+                </div>
+            </div>
+            <div>
+                <h3>Help shape FSPG</h3>
+                <p>Tell us which workflow you tried, what slowed you down or what surprised you. Bug reports and contributions are welcome.</p>
+                <div class="actions">
+                    <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a>
+                    <a href="https://github.com/gitlares/FSPG#requirements">Build from source</a>
+                </div>
+            </div>
+        </section>
+    </main>
+    <footer class="shell footer">
+        <span>FS Postgree is an MIT-licensed fork of <a href="https://sequelpg.com/">SequelPG</a>.</span>
+        <a href="https://github.com/gitlares/FSPG/blob/main/CHANGELOG.fork.md">Changelog</a>
+    </footer>
+</body>
+</html>
