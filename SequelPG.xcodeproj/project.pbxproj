@@ -18,6 +18,10 @@
 		AA10000000000000000008 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000008; };
 		AA10000000000000000009 /* ConnectionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000009; };
 		AA1000000000000000000A /* PostgresClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1000000000000000000A; };
+		1588AD91EEE64181BC5F9A52 /* SchemaComparisonService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F849A9CA783479486C26D9F; };
+		3070E00C96374F3BB048E932 /* PostgresTypeDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E9A104493EE4932973D8AEF; };
+		2EA0081E58574E8CBDAD770D /* PostgresSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD57C4F632814239A05735CF; };
+		4D9AAC2569E94F988605EA3D /* CSVImportService.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC862F339849497CBEDA6EE4; };
 		AA1000000000000000000B /* AppViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1000000000000000000B; };
 		AA1000000000000000000C /* ConnectionListViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1000000000000000000C; };
 		AA1000000000000000000D /* NavigatorViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB1000000000000000000D; };
@@ -59,6 +63,7 @@
 		AA10000000000000000033 /* ObjectDefinitionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000033; };
 		AA10000000000000000034 /* ObjectCreateSheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000034; };
 		AA10000000000000000035 /* AppViewModel+ObjectCRUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000035; };
+		2AD73C5FC3BC450C89FA72FF /* AppViewModel+DatabaseTransfer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD8DF8FDFDA8440386B23446; };
 		AA10000000000000000036 /* FieldEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000036; };
 		AA10000000000000000037 /* QueryHistoryViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000037; };
 		AA10000000000000000038 /* QueryHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB10000000000000000038; };
@@ -191,6 +196,10 @@
 		AB10000000000000000008 /* KeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainService.swift; sourceTree = "<group>"; };
 		AB10000000000000000009 /* ConnectionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionStore.swift; sourceTree = "<group>"; };
 		AB1000000000000000000A /* PostgresClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostgresClient.swift; sourceTree = "<group>"; };
+		5F849A9CA783479486C26D9F /* SchemaComparisonService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SchemaComparisonService.swift; sourceTree = "<group>"; };
+		2E9A104493EE4932973D8AEF /* PostgresTypeDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostgresTypeDecoder.swift; sourceTree = "<group>"; };
+		AD57C4F632814239A05735CF /* PostgresSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostgresSession.swift; sourceTree = "<group>"; };
+		AC862F339849497CBEDA6EE4 /* CSVImportService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CSVImportService.swift; sourceTree = "<group>"; };
 		AB1000000000000000000B /* AppViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppViewModel.swift; sourceTree = "<group>"; };
 		AB1000000000000000000C /* ConnectionListViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionListViewModel.swift; sourceTree = "<group>"; };
 		AB1000000000000000000D /* NavigatorViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigatorViewModel.swift; sourceTree = "<group>"; };
@@ -232,6 +241,7 @@
 		AB10000000000000000033 /* ObjectDefinitionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectDefinitionView.swift; sourceTree = "<group>"; };
 		AB10000000000000000034 /* ObjectCreateSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ObjectCreateSheets.swift; sourceTree = "<group>"; };
 		AB10000000000000000035 /* AppViewModel+ObjectCRUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppViewModel+ObjectCRUD.swift"; sourceTree = "<group>"; };
+		BD8DF8FDFDA8440386B23446 /* AppViewModel+DatabaseTransfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppViewModel+DatabaseTransfer.swift"; sourceTree = "<group>"; };
 		AB10000000000000000036 /* FieldEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FieldEditorView.swift; sourceTree = "<group>"; };
 		AB10000000000000000037 /* QueryHistoryViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueryHistoryViewModel.swift; sourceTree = "<group>"; };
 		AB10000000000000000038 /* QueryHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueryHistoryView.swift; sourceTree = "<group>"; };
@@ -423,6 +433,7 @@
 				AB10000000000000000008 /* KeychainService.swift */,
 				AB10000000000000000071 /* PGToolchain.swift */,
 				AB1000000000000000000A /* PostgresClient.swift */,
+				69DF9315D1324BA6986F0731 /* PostgreSQL */,
 				AB1000000000000000002A /* SSHTunnelService.swift */,
 				AB10000000000000000066 /* ThemePreference.swift */,
 				AB10000000000000000E20 /* EditorPreference.swift */,
@@ -437,6 +448,7 @@
 			children = (
 				AB1000000000000000000B /* AppViewModel.swift */,
 				AB10000000000000000035 /* AppViewModel+ObjectCRUD.swift */,
+				BD8DF8FDFDA8440386B23446 /* AppViewModel+DatabaseTransfer.swift */,
 				AB1000000000000000000C /* ConnectionListViewModel.swift */,
 				AB10000000000000000073 /* ExportViewModel.swift */,
 				AB10000000000000000074 /* ImportViewModel.swift */,
@@ -614,6 +626,17 @@
 			path = MCP;
 			sourceTree = "<group>";
 		};
+		69DF9315D1324BA6986F0731 /* PostgreSQL */ = {
+			isa = PBXGroup;
+			children = (
+				AC862F339849497CBEDA6EE4 /* CSVImportService.swift */,
+				AD57C4F632814239A05735CF /* PostgresSession.swift */,
+				2E9A104493EE4932973D8AEF /* PostgresTypeDecoder.swift */,
+				5F849A9CA783479486C26D9F /* SchemaComparisonService.swift */,
+			);
+			path = PostgreSQL;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -745,6 +768,10 @@
 				AA10000000000000000008 /* KeychainService.swift in Sources */,
 				AA10000000000000000009 /* ConnectionStore.swift in Sources */,
 				AA1000000000000000000A /* PostgresClient.swift in Sources */,
+				1588AD91EEE64181BC5F9A52 /* SchemaComparisonService.swift in Sources */,
+				3070E00C96374F3BB048E932 /* PostgresTypeDecoder.swift in Sources */,
+				2EA0081E58574E8CBDAD770D /* PostgresSession.swift in Sources */,
+				4D9AAC2569E94F988605EA3D /* CSVImportService.swift in Sources */,
 				AA1000000000000000000B /* AppViewModel.swift in Sources */,
 				AA1000000000000000000C /* ConnectionListViewModel.swift in Sources */,
 				AA1000000000000000000D /* NavigatorViewModel.swift in Sources */,
@@ -772,6 +799,7 @@
 			AA10000000000000000033 /* ObjectDefinitionView.swift in Sources */,
 				AA10000000000000000034 /* ObjectCreateSheets.swift in Sources */,
 				AA10000000000000000035 /* AppViewModel+ObjectCRUD.swift in Sources */,
+				2AD73C5FC3BC450C89FA72FF /* AppViewModel+DatabaseTransfer.swift in Sources */,
 				AA10000000000000000036 /* FieldEditorView.swift in Sources */,
 				AA10000000000000000050 /* IndexInfo.swift in Sources */,
 				AA10000000000000000051 /* ConstraintInfo.swift in Sources */,

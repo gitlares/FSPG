@@ -472,8 +472,8 @@ actor DatabaseClient: PostgresClientProtocol {
     /// transaction or holding locks. Either way it must not be reused.
     private static func endReadOnlyTransaction(_ connection: PostgresConnection) async {
         guard !connection.isClosed else { return }
-        if !Task.isCancelled, await runCleanup("ROLLBACK", on: connection),
-           await runCleanup("SELECT pg_advisory_unlock_all()", on: connection)
+        if !Task.isCancelled, await PostgresSession.runCleanup("ROLLBACK", on: connection),
+           await PostgresSession.runCleanup("SELECT pg_advisory_unlock_all()", on: connection)
         {
             return
         }
@@ -481,22 +481,6 @@ actor DatabaseClient: PostgresClientProtocol {
             try await connection.close()
         } catch {
             Log.db.error("Closing a connection failed: \(String(describing: error), privacy: .public)")
-        }
-    }
-
-    /// Runs a cleanup statement even when the calling task is cancelled: the
-    /// future-based query is not cancellation-aware. Returns whether it worked.
-    private static func runCleanup(_ sql: String, on connection: PostgresConnection) async -> Bool {
-        let future: EventLoopFuture<PostgresQueryResult> = connection.query(
-            PostgresQuery(unsafeSQL: sql),
-            logger: connection.logger
-        )
-        do {
-            _ = try await result(of: future, unlessClosed: connection)
-            return true
-        } catch {
-            Log.db.error("\(sql, privacy: .public) failed: \(String(describing: error), privacy: .public)")
-            return false
         }
     }
 
@@ -561,7 +545,7 @@ actor DatabaseClient: PostgresClientProtocol {
         switch error {
         case let error as AppError:
             return error
-        case is ConnectionClosed:
+        case is PostgresSession.ConnectionClosed:
             if client === failedClient {
                 client = nil
                 runTask?.cancel()
@@ -623,21 +607,7 @@ actor DatabaseClient: PostgresClientProtocol {
 
         do {
             return try await client.withConnection { connection in
-                let logger = connection.logger
-                let database = try await Self.firstString(connection.query("SELECT current_database()", logger: logger))
-                guard database == request.database else {
-                    throw AppError.importFailed("The connection switched databases. Open CSV Import again from the target table.")
-                }
-
-                if !request.useTransaction {
-                    return try await Self.applyCSVRowByRow(request, on: connection)
-                }
-
-                return try await Self.withTransaction(
-                    on: connection, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ"
-                ) {
-                    try await Self.applyCSV(request, on: connection)
-                }
+                try await CSVImportService.run(request, on: connection)
             }
         } catch var error as CSVPartialImportError {
             error.reason = mapQueryError(error.reason, from: client)
@@ -647,14 +617,13 @@ actor DatabaseClient: PostgresClientProtocol {
         }
     }
 
+    // MARK: - Schema comparison
+
     func comparisonSnapshot(schema: String) async throws -> [String: ComparedTable] {
         guard let client else { throw AppError.notConnected }
         do {
             return try await client.withConnection { connection in
-                try await Self.withTransaction(on: connection, begin: "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY") {
-                    try await Self.configureComparison(schema, on: connection)
-                    return try await Self.readComparison(on: connection, schema: schema)
-                }
+                try await SchemaComparisonService.snapshot(schema: schema, on: connection)
             }
         } catch { throw mapQueryError(error, from: client) }
     }
@@ -667,346 +636,9 @@ actor DatabaseClient: PostgresClientProtocol {
         }
         do {
             try await client.withConnection { connection in
-                try await Self.withTransaction(on: connection, begin: "BEGIN ISOLATION LEVEL READ COMMITTED") {
-                    try await Self.configureComparison(schema, on: connection)
-                    let names = Set(changes.map { $0.id.table })
-                    for name in names.sorted() where expected[name] != nil {
-                        let table = quoteIdent(schema) + "." + quoteIdent(name)
-                        try await connection.query(PostgresQuery(unsafeSQL: "LOCK TABLE ONLY " + table + " IN ACCESS EXCLUSIVE MODE"), logger: connection.logger)
-                    }
-                    let current = try await Self.readComparison(on: connection, schema: schema, tables: Array(names))
-                    guard names.allSatisfy({ current[$0] == expected[$0] }) else {
-                        throw AppError.validationFailed(["Destination changed since comparison. Compare again."])
-                    }
-                    for statement in SchemaDifference.migrationSQL(for: changes) {
-                        let rows = try await connection.query(PostgresQuery(unsafeSQL: statement), logger: connection.logger)
-                        for try await _ in rows {}
-                    }
-                }
+                try await SchemaComparisonService.apply(changes, schema: schema, expected: expected, on: connection)
             }
         } catch { throw mapQueryError(error, from: client) }
-    }
-
-    private static func configureComparison(_ schema: String, on connection: PostgresConnection) async throws {
-        let logger = connection.logger
-        try await connection.query("SET LOCAL statement_timeout = '30s'", logger: logger)
-        try await connection.query("SET LOCAL standard_conforming_strings = on", logger: logger)
-        try await connection.query("SET LOCAL lock_timeout = '3s'", logger: logger)
-        let rows = try await connection.query("""
-            SELECT pg_catalog.set_config('search_path', 'pg_catalog, ' || pg_catalog.quote_ident(nspname) || ', pg_temp', true)
-            FROM pg_catalog.pg_namespace WHERE nspname = \(schema) AND pg_catalog.has_schema_privilege(oid, 'USAGE')
-            """, logger: logger)
-        for try await _ in rows { return }
-        throw AppError.validationFailed(["Schema does not exist or is inaccessible: " + schema])
-    }
-
-    private static func readComparison(on connection: PostgresConnection, schema: String, tables: [String]? = nil) async throws -> [String: ComparedTable] {
-        let rows = try await connection.query("""
-            SELECT c.relname::text, json_build_object(
-                'ordinary', c.relkind = 'r' AND c.relpersistence = 'p'
-                    AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhparent = c.oid OR inhrelid = c.oid),
-                'columns', COALESCE((SELECT json_agg(json_build_object(
-                    'name', a.attname, 'type', format_type(a.atttypid, a.atttypmod),
-                    'required', a.attnotnull, 'expression', pg_get_expr(d.adbin, d.adrelid),
-                    'identity', a.attidentity, 'generated', a.attgenerated,
-                    'collation', CASE WHEN a.attcollation <> t.typcollation THEN a.attcollation::regcollation::text END
-                ) ORDER BY a.attnum) FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid
-                LEFT JOIN pg_attrdef d ON d.adrelid = c.oid AND d.adnum = a.attnum
-                WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped), '[]'::json),
-                'keys', COALESCE((SELECT json_object_agg(idx.relname, json_build_object(
-                    'columns', ARRAY(SELECT a.attname FROM unnest(ix.indkey) WITH ORDINALITY k(num, pos)
-                        JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum = k.num
-                        WHERE k.pos <= ix.indnkeyatts ORDER BY k.pos),
-                    'references', COALESCE((SELECT json_agg(json_build_object(
-                        'externalSchema', CASE WHEN cn.oid <> n.oid THEN cn.nspname END,
-                        'table', child.relname, 'name', fk.conname,
-                        'columns', ARRAY(SELECT a.attname FROM unnest(fk.conkey) WITH ORDINALITY k(num, pos)
-                            JOIN pg_attribute a ON a.attrelid = child.oid AND a.attnum = k.num ORDER BY k.pos))
-                        ORDER BY cn.nspname, child.relname, fk.conname)
-                        FROM pg_constraint fk JOIN pg_class child ON child.oid = fk.conrelid
-                        JOIN pg_namespace cn ON cn.oid = child.relnamespace
-                        WHERE fk.contype = 'f' AND fk.confrelid = c.oid AND fk.conindid = idx.oid), '[]'::json)))
-                    FROM pg_index ix JOIN pg_class idx ON idx.oid = ix.indexrelid
-                    WHERE ix.indrelid = c.oid AND ix.indisunique), '{}'::json),
-                'indexes', COALESCE((SELECT json_object_agg(ic.relname, json_build_object(
-                    'unique', ix.indisunique, 'valid', ix.indisvalid,
-                    'definition', CASE WHEN starts_with(def.sql, def.prefix || ' USING ')
-                        THEN substr(def.sql, length(def.prefix) + 1) ELSE def.sql END))
-                    FROM pg_index ix JOIN pg_class ic ON ic.oid = ix.indexrelid
-                    CROSS JOIN LATERAL (SELECT pg_get_indexdef(ic.oid) AS sql,
-                        format('CREATE %sINDEX %I ON %I.%I', CASE WHEN ix.indisunique THEN 'UNIQUE ' ELSE '' END,
-                               ic.relname, n.nspname, c.relname) AS prefix) def
-                    WHERE ix.indrelid = c.oid AND NOT EXISTS (SELECT FROM pg_constraint k
-                        WHERE k.conindid = ic.oid AND k.contype IN ('p','u','x'))), '{}'::json),
-                'constraints', COALESCE((SELECT json_object_agg(conname, pg_get_constraintdef(oid))
-                    FROM pg_constraint WHERE conrelid = c.oid AND contype IN ('p','u','f','c','x')), '{}'::json)
-            )::text
-            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = \(schema) AND c.relkind IN ('r','p')
-              AND (\(tables == nil) OR c.relname::text = ANY(\(tables ?? [])::text[]))
-            """, logger: connection.logger)
-        var result: [String: ComparedTable] = [:]
-        let decoder = JSONDecoder()
-        for try await row in rows {
-            let (name, json) = try row.decode((String, String).self)
-            result[name] = try decoder.decode(ComparedTable.self, from: Data(json.utf8))
-        }
-        return result
-    }
-
-    private static func withTransaction<Result>(
-        on connection: PostgresConnection, begin: PostgresQuery, operation: () async throws -> Result
-    ) async throws -> Result {
-        let logger = connection.logger
-        do {
-            try await connection.query(begin, logger: logger)
-            let result = try await operation()
-            try Task.checkCancellation()
-            // Once COMMIT starts, wait for its outcome even if the UI requests cancellation.
-            try await Task.detached {
-                let rows = try await connection.query("COMMIT", logger: logger)
-                for try await _ in rows {}
-            }.value
-            return result
-        } catch {
-            if !connection.isClosed, !(await runCleanup("ROLLBACK", on: connection)) {
-                try? await connection.close()
-            }
-            throw error
-        }
-    }
-
-    private static func openCSV(_ request: CSVImportRequest) throws -> CSVRecordReader {
-        let reader = try CSVRecordReader(url: request.file, delimiter: request.delimiter)
-        if let expected = request.expectedHeader, try reader.nextRecord() != expected {
-            throw AppError.importFailed("The CSV header changed. Select the file again to review its columns.")
-        }
-        return reader
-    }
-
-    private static func applyCSV(_ request: CSVImportRequest, on connection: PostgresConnection) async throws -> CSVImportResult {
-        let reader = try openCSV(request)
-        let logger = connection.logger
-        let target = quoteIdent(request.table.schema) + "." + quoteIdent(request.table.name)
-        let stageName = "sequelpg_csv_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let stage = "pg_temp." + quoteIdent(stageName)
-        let columns = request.destinationColumns
-        let projection = columns.map(quoteIdent).joined(separator: ", ")
-        let includedFields = request.mapping.indices.filter { request.mapping[$0] != nil }
-        try await connection.query(
-            PostgresQuery(unsafeSQL: "CREATE TEMP TABLE \(quoteIdent(stageName)) ON COMMIT DROP AS SELECT \(projection) FROM \(target) WITH NO DATA"),
-            logger: logger
-        )
-
-        // PostgresNIO quotes the COPY table parameter as a single identifier.
-        // Give COPY a fixed lookup path, then restore the connection's path
-        // before the destination's triggers or defaults run.
-        let originalPath = try await firstString(connection.query("SHOW search_path", logger: logger)) ?? ""
-        try await connection.query("SET LOCAL search_path = pg_temp, pg_catalog", logger: logger)
-        var inputRows = 0
-        try await connection.copyFrom(table: stageName, logger: logger) { writer in
-            var buffer = ByteBuffer()
-            while let fields = try reader.nextRecord() {
-                try validateCSVFields(fields, for: request, record: reader.recordNumber)
-                for (position, field) in includedFields.enumerated() {
-                    if position > 0 { buffer.writeInteger(UInt8(9)) }
-                    if let value = fields[field] {
-                        Self.writeCopyField(value, into: &buffer)
-                    } else {
-                        buffer.writeString("\\N")
-                    }
-                }
-                buffer.writeInteger(UInt8(10))
-                inputRows += 1
-                if buffer.readableBytes >= 64 * 1024 {
-                    try await writer.write(buffer)
-                    buffer.clear()
-                }
-            }
-            if buffer.readableBytes > 0 { try await writer.write(buffer) }
-        }
-        let restored = try await connection.query("SELECT pg_catalog.set_config('search_path', \(originalPath), true)", logger: logger)
-        for try await _ in restored {}
-
-        let sql: String
-        var unmatchedRows = 0
-        if request.mode == .update {
-            let keys = request.matchColumns.map(quoteIdent)
-            let match = keys.map { "t.\($0) = s.\($0)" }.joined(separator: " AND ")
-            let nullKey = keys.map { "\($0) IS NULL" }.joined(separator: " OR ")
-            let sourceKeys = keys.map { "s.\($0)" }.joined(separator: ", ")
-            let validation = try await connection.query(PostgresQuery(unsafeSQL: """
-                SELECT EXISTS (SELECT 1 FROM \(stage) WHERE \(nullKey)),
-                       EXISTS (SELECT 1 FROM \(stage) GROUP BY \(keys.joined(separator: ", ")) HAVING count(*) > 1),
-                       EXISTS (SELECT 1 FROM \(stage) s JOIN \(target) t ON \(match) GROUP BY \(sourceKeys) HAVING count(*) > 1),
-                       (SELECT count(*) FROM \(stage) s WHERE NOT EXISTS (SELECT 1 FROM \(target) t WHERE \(match)))
-                """), logger: logger)
-            for try await row in validation {
-                let (hasNullKey, repeatedSourceKey, multipleTargets, unmatched) = try row.decode((Bool, Bool, Bool, Int).self)
-                unmatchedRows = unmatched
-                if hasNullKey { throw AppError.importFailed("The matching columns must have values in every CSV row.") }
-                if repeatedSourceKey { throw AppError.importFailed("More than one CSV row uses the same matching key.") }
-                if multipleTargets { throw AppError.importFailed("A CSV row matches more than one destination row. Choose columns that identify a single row.") }
-            }
-            let assignments = columns.filter { !request.matchColumns.contains($0) }
-                .map { "\(quoteIdent($0)) = s.\(quoteIdent($0))" }.joined(separator: ", ")
-            sql = "UPDATE \(target) t SET \(assignments) FROM \(stage) s WHERE \(match)"
-        } else {
-            sql = "INSERT INTO \(target) (\(projection)) SELECT \(projection) FROM \(stage)"
-        }
-        let affected = try await connection.query(
-            PostgresQuery(unsafeSQL: "WITH applied AS (\(sql) RETURNING 1) SELECT count(*) FROM applied"),
-            logger: logger
-        )
-        var affectedRows = 0
-        for try await row in affected { affectedRows = try row.decode(Int.self) }
-        return CSVImportResult(inputRows: inputRows, affectedRows: affectedRows, unmatchedRows: unmatchedRows)
-    }
-
-    private static func validateCSVFields(_ fields: [String?], for request: CSVImportRequest, record: Int) throws {
-        guard fields.count == request.mapping.count else {
-            throw AppError.importFailed("CSV record \(record) has \(fields.count) fields. Expected \(request.mapping.count).")
-        }
-    }
-
-    private static func applyCSVRowByRow(
-        _ request: CSVImportRequest, on connection: PostgresConnection
-    ) async throws -> CSVImportResult {
-        let reader = try openCSV(request)
-        let logger = connection.logger
-        let target = quoteIdent(request.table.schema) + "." + quoteIdent(request.table.name)
-        let columns = request.destinationColumns
-        let projection = columns.map(quoteIdent).joined(separator: ", ")
-        let includedFields = request.mapping.indices.filter { request.mapping[$0] != nil }
-
-        // Resolve types on the same connection that will parse the text inputs.
-        // Leave type modifiers to the destination assignment: an explicit
-        // varchar(n) cast could truncate an overlong value instead of rejecting it.
-        let metadata = try await connection.query("""
-            SELECT attname::text, pg_catalog.format_type(atttypid, NULL)
-            FROM pg_catalog.pg_attribute
-            WHERE attrelid = \(target)::regclass AND attnum > 0 AND NOT attisdropped
-            """, logger: logger)
-        var types: [String: String] = [:]
-        for try await row in metadata {
-            let (column, type) = try row.decode((String, String).self)
-            types[column] = type
-        }
-        let values = try columns.enumerated().map { index, column in
-            guard let type = types[column] else {
-                throw AppError.importFailed("Column \(column) no longer exists. Open CSV Import again to review the mapping.")
-            }
-            return "$\(index + 1)::text::\(type)"
-        }.joined(separator: ", ")
-
-        let seenName = "sequelpg_csv_seen_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let seen = "pg_temp." + quoteIdent(seenName)
-        let sql: String
-        if request.mode == .update {
-            let keys = request.matchColumns.map(quoteIdent)
-            let keyProjection = keys.joined(separator: ", ")
-            do {
-                try await connection.query(PostgresQuery(unsafeSQL: """
-                    CREATE TEMP TABLE \(quoteIdent(seenName)) AS SELECT \(keyProjection) FROM \(target) WITH NO DATA
-                    """), logger: logger)
-                try await connection.query(PostgresQuery(unsafeSQL: """
-                    ALTER TABLE \(seen) ADD UNIQUE (\(keyProjection))
-                    """), logger: logger)
-            } catch {
-                await dropCSVSeenTable(seen, on: connection)
-                throw error
-            }
-            let match = keys.map { "t.\($0) = s.\($0)" }.joined(separator: " AND ")
-            let missingKey = keys.map { "s.\($0) IS NULL" }.joined(separator: " OR ")
-            let assignments = columns.filter { !request.matchColumns.contains($0) }
-                .map { "\(quoteIdent($0)) = s.\(quoteIdent($0))" }.joined(separator: ", ")
-            sql = """
-                WITH source (\(projection)) AS MATERIALIZED (VALUES (\(values))),
-                candidates AS MATERIALIZED (
-                    SELECT t.tableoid, t.ctid FROM \(target) t, source s WHERE \(match) LIMIT 2
-                ),
-                matches AS (SELECT count(*) FROM candidates),
-                accepted AS (
-                    INSERT INTO \(seen) (\(keyProjection))
-                    SELECT \(keyProjection) FROM source s WHERE NOT (\(missingKey))
-                    ON CONFLICT DO NOTHING RETURNING 1
-                ),
-                applied AS (
-                    UPDATE \(target) t SET \(assignments)
-                    FROM source s, candidates c
-                    WHERE t.tableoid = c.tableoid AND t.ctid = c.ctid AND \(match)
-                      AND (SELECT count FROM matches) = 1 AND EXISTS (SELECT 1 FROM accepted)
-                    RETURNING 1
-                )
-                SELECT \(missingKey), EXISTS (SELECT 1 FROM accepted),
-                       (SELECT count FROM matches), (SELECT count(*) FROM applied)
-                FROM source s
-                """
-        } else {
-            sql = """
-                WITH applied AS (INSERT INTO \(target) (\(projection)) VALUES (\(values)) RETURNING 1)
-                SELECT false, true, 1::bigint, count(*) FROM applied
-                """
-        }
-
-        var inputRows = 0
-        var affectedRows = 0
-        var unmatchedRows = 0
-        do {
-            while let fields = try reader.nextRecord() {
-                try Task.checkCancellation()
-                try validateCSVFields(fields, for: request, record: reader.recordNumber)
-                var binds = PostgresBindings()
-                for field in includedFields {
-                    if let value = fields[field] { binds.append(value) } else { binds.appendNull() }
-                }
-                let query = PostgresQuery(unsafeSQL: sql, binds: binds)
-                // Commit each record independently and count it only after COMMIT succeeds.
-                // Deferred constraints can fail at COMMIT after the query returns its rows.
-                let (missingKey, accepted, matches, affected) = try await Task.detached {
-                    try await withTransaction(on: connection, begin: "BEGIN") {
-                        let rows = try await connection.query(query, logger: logger)
-                        var summary = (false, true, 0, 0)
-                        for try await row in rows { summary = try row.decode((Bool, Bool, Int, Int).self) }
-                        return summary
-                    }
-                }.value
-                if missingKey { throw AppError.importFailed("The matching columns must have values in every CSV row.") }
-                if !accepted { throw AppError.importFailed("More than one CSV row uses the same matching key.") }
-                if matches > 1 { throw AppError.importFailed("A CSV row matches more than one destination row. Choose columns that identify a single row.") }
-                inputRows += 1
-                affectedRows += affected
-                if matches == 0 { unmatchedRows += 1 }
-            }
-        } catch {
-            if request.mode == .update { await dropCSVSeenTable(seen, on: connection) }
-            throw CSVPartialImportError(
-                progress: CSVImportResult(inputRows: inputRows, affectedRows: affectedRows, unmatchedRows: unmatchedRows),
-                recordNumber: inputRows + (request.expectedHeader == nil ? 1 : 2),
-                reason: error
-            )
-        }
-        if request.mode == .update { await dropCSVSeenTable(seen, on: connection) }
-        return CSVImportResult(inputRows: inputRows, affectedRows: affectedRows, unmatchedRows: unmatchedRows)
-    }
-
-    private static func dropCSVSeenTable(_ table: String, on connection: PostgresConnection) async {
-        if !connection.isClosed, !(await runCleanup("DROP TABLE IF EXISTS \(table)", on: connection)) {
-            try? await connection.close()
-        }
-    }
-
-    private static func writeCopyField(_ value: String, into buffer: inout ByteBuffer) {
-        // COPY's text wire format. CSV quoting was decoded by the reader.
-        for byte in value.utf8 {
-            switch byte {
-            case 9: buffer.writeString("\\t")
-            case 10: buffer.writeString("\\n")
-            case 13: buffer.writeString("\\r")
-            case 92: buffer.writeString("\\\\")
-            default: buffer.writeInteger(byte)
-            }
-        }
     }
 
     /// Validate and replace the selected overload on a single leased connection.
@@ -1023,15 +655,15 @@ actor DatabaseClient: PostgresClientProtocol {
         do {
             return try await Self.withCatalogSession(client: client) { connection in
                 try await connection.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ", logger: connection.logger)
-                let currentDatabase = try await Self.firstString(connection.query("SELECT current_database()", logger: connection.logger))
+                let currentDatabase = try await PostgresSession.firstString(connection.query("SELECT current_database()", logger: connection.logger))
                 guard currentDatabase == database else { throw AppError.validationFailed(["The database changed. Reopen the routine."]) }
-                let current = try await Self.firstString(connection.query(lookup, logger: connection.logger))
+                let current = try await PostgresSession.firstString(connection.query(lookup, logger: connection.logger))
                 guard current == original else { throw AppError.validationFailed(["The definition changed on the server. Copy your draft and reload before saving."]) }
                 // Validate the edited body with the database's configured search path.
                 try await connection.query("SET LOCAL search_path TO DEFAULT", logger: connection.logger)
                 for try await _ in try await connection.query(PostgresQuery(unsafeSQL: draft), logger: connection.logger) {}
                 try await connection.query("SET LOCAL search_path = pg_catalog, pg_temp", logger: connection.logger)
-                guard let saved = try await Self.firstString(connection.query(lookup, logger: connection.logger)) else {
+                guard let saved = try await PostgresSession.firstString(connection.query(lookup, logger: connection.logger)) else {
                     throw AppError.queryFailed("Could not read the saved routine.")
                 }
                 return saved
@@ -1061,7 +693,7 @@ actor DatabaseClient: PostgresClientProtocol {
                         logger: connection.logger
                     )
                 }
-                let current = try await Self.firstString(
+                let current = try await PostgresSession.firstString(
                     connection.query("SELECT current_database()", logger: connection.logger)
                 )
                 guard current == database else {
@@ -1220,9 +852,9 @@ actor DatabaseClient: PostgresClientProtocol {
                         PostgresQuery(unsafeSQL: "RESET statement_timeout"),
                         logger: connection.logger
                     )
-                    _ = try await Self.result(of: reset, unlessClosed: connection)
+                    _ = try await PostgresSession.result(of: reset, unlessClosed: connection)
                     return
-                } catch is ConnectionClosed {
+                } catch is PostgresSession.ConnectionClosed {
                     return
                 } catch where attempt == 1 {
                     continue
@@ -1282,39 +914,6 @@ actor DatabaseClient: PostgresClientProtocol {
     /// Thrown from the row callback to stop reading at `maxRows`.
     private struct RowLimitReached: Error {}
 
-    /// The server closed the connection while a statement was running.
-    struct ConnectionClosed: Error {}
-
-    /// Awaits `future`, or fails with `ConnectionClosed` when the connection
-    /// closes first: the driver doesn't always complete a query that was in
-    /// flight (or sent) when the server dropped the connection.
-    private static func result<T>(
-        of future: EventLoopFuture<T>,
-        unlessClosed connection: PostgresConnection
-    ) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            let resume = ResumeOnce(continuation)
-            future.whenComplete { resume($0) }
-            connection.closeFuture.whenComplete { _ in resume(.failure(ConnectionClosed())) }
-        }
-    }
-
-    /// Resumes a continuation from whichever event comes first.
-    private final class ResumeOnce<T>: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<T, Error>?
-
-        init(_ continuation: CheckedContinuation<T, Error>) { self.continuation = continuation }
-
-        func callAsFunction(_ result: Result<T, Error>) {
-            let pending: CheckedContinuation<T, Error>? = lock.withLock {
-                defer { continuation = nil }
-                return continuation
-            }
-            pending?.resume(with: result)
-        }
-    }
-
     /// Runs one statement and collects up to `maxRows` rows plus the
     /// affected-row count from its command tag.
     private static func collectRows(
@@ -1333,7 +932,7 @@ actor DatabaseClient: PostgresClientProtocol {
             let future = connection.query(PostgresQuery(unsafeSQL: sql), logger: connection.logger) { row in
                 try collector.add(row)
             }
-            metadata = try await Self.result(of: future, unlessClosed: connection)
+            metadata = try await PostgresSession.result(of: future, unlessClosed: connection)
         } catch where collector.reachedRowLimit {
             // Stopping at maxRows cancels the stream; the rows read are the result.
             metadata = nil
@@ -1386,7 +985,7 @@ actor DatabaseClient: PostgresClientProtocol {
             var cells: [CellValue] = []
             cells.reserveCapacity(randomRow.count)
             for i in 0 ..< randomRow.count {
-                cells.append(DatabaseClient.decodeCellValue(randomRow[i], truncate: truncateCells))
+                cells.append(PostgresTypeDecoder.decodeCellValue(randomRow[i], truncate: truncateCells))
             }
             let reachedLimit: Bool = lock.withLock {
                 if columns.isEmpty {
@@ -1439,588 +1038,6 @@ actor DatabaseClient: PostgresClientProtocol {
             throw AppError.queryFailed("EXPLAIN returned no JSON output")
         }
         return try QueryPlan.decode(from: jsonString)
-    }
-
-    // MARK: - Cell Decoding
-
-    /// Whole seconds only: the fraction is appended from the raw
-    /// microseconds, which `Date` (a Double) can't carry exactly.
-    private static let dateFormatter: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
-    /// Renders a timestamp (microseconds since 2000-01-01 UTC) as ISO 8601
-    /// in UTC: milliseconds when the value has no finer digits, otherwise all
-    /// six fractional digits (`2026-03-15T13:45:30.123456Z`).
-    static func formatTimestamp(us: Int64) -> String {
-        var seconds = us / 1_000_000
-        var micros = us % 1_000_000
-        if micros < 0 {
-            seconds -= 1
-            micros += 1_000_000
-        }
-        let date = Date(timeIntervalSinceReferenceDate: TimeInterval(seconds) - pgEpochOffsetFromAppleEpoch)
-        let base = dateFormatter.string(from: date).dropLast() // drop "Z"
-        let fraction = micros % 1000 == 0
-            ? String(format: ".%03d", Int(micros / 1000))
-            : String(format: ".%06d", Int(micros))
-        return base + fraction + "Z"
-    }
-
-    private static let dateOnlyFormatter: DateFormatter = {
-        let f = DateFormatter()
-        f.dateFormat = "yyyy-MM-dd"
-        f.locale = Locale(identifier: "en_US_POSIX")
-        return f
-    }()
-
-    /// Decode a PostgresCell to CellValue. Dispatches through `formatBinary`
-    /// for binary-format cells, falls back to PostgresNIO's String decoder for
-    /// text-format cells (and unknown binary types), and renders the wire bytes
-    /// as `<binary>` only when both paths give up.
-    ///
-    /// When adding support for a new PostgreSQL type: add a case to
-    /// `formatBinary(buffer:type:)` so the binary wire bytes get a proper
-    /// textual rendering instead of leaking through as garbled UTF-8.
-    fileprivate static func decodeCellValue(_ cell: PostgresCell, truncate shouldTruncate: Bool = true) -> CellValue {
-        guard let bytes = cell.bytes else { return .null }
-
-        if cell.format == .binary {
-            var buf = bytes
-            if let s = formatBinary(buffer: &buf, type: cell.dataType) {
-                return .text(shouldTruncate ? truncate(s) : s)
-            }
-        }
-
-        guard let v = try? cell.decode(String.self) else { return .text("<binary>") }
-        return .text(shouldTruncate ? truncate(v) : v)
-    }
-
-    private static func truncate(_ s: String) -> String {
-        // s.utf8.count is O(1) on native Swift strings, whereas s.count is O(N)
-        // because Character grapheme-cluster counting walks the whole scalar
-        // view. This runs once per cell for every page load — 6,000+ calls per
-        // 200×30 page — so the O(N) form was a measurable hit on large blobs.
-        // The 10 000-char cap is a soft display cap; using the byte count
-        // instead of grapheme count means a string with multi-byte characters
-        // gets truncated slightly sooner, which is acceptable for a preview.
-        guard s.utf8.count > 10_000 else { return s }
-        return String(s.prefix(10_000)) + "…"
-    }
-
-    /// Recursive binary decoder. Maps PG's wire format for one value of `type`
-    /// to a textual representation that mirrors PG's standard text output as
-    /// closely as possible. Recursive paths (range / multirange / array) call
-    /// back into this function for the element / subtype.
-    ///
-    /// Returns nil on:
-    /// - unknown OID (caller falls back to String decoding)
-    /// - short/malformed buffer (caller surfaces "<binary>")
-    private static func formatBinary(buffer: inout ByteBuffer, type: PostgresDataType) -> String? {
-        switch type {
-        // ── Scalars ────────────────────────────────────────────────────
-        case .bool:
-            return buffer.readInteger(as: UInt8.self).map { $0 == 0 ? "false" : "true" }
-        case .int2:
-            return buffer.readInteger(as: Int16.self).map(String.init)
-        case .int4:
-            return buffer.readInteger(as: Int32.self).map(String.init)
-        case .int8:
-            return buffer.readInteger(as: Int64.self).map(String.init)
-        case .float4:
-            return buffer.readInteger(as: UInt32.self).map { String(Double(Float(bitPattern: $0))) }
-        case .float8:
-            return buffer.readInteger(as: UInt64.self).map { String(Double(bitPattern: $0)) }
-        case .oid, .regclass, .regproc, .regtype, .regrole, .regnamespace,
-             .regprocedure, .regoper, .regoperator, .regconfig, .regdictionary,
-             .regcollation, .xid, .cid:
-            return buffer.readInteger(as: UInt32.self).map(String.init)
-        case .xid8:
-            return buffer.readInteger(as: UInt64.self).map(String.init)
-        case .pgLSN:
-            guard let v = buffer.readInteger(as: UInt64.self) else { return nil }
-            return String(format: "%X/%X", UInt32(v >> 32), UInt32(v & 0xFFFFFFFF))
-
-        case .numeric:
-            return (try? Decimal(from: &buffer, type: .numeric, format: .binary, context: .default))?.description
-        case .money:
-            guard let raw = buffer.readInteger(as: Int64.self) else { return nil }
-            let neg = raw < 0
-            let abs = raw == .min ? UInt64(Int64.max) + 1 : UInt64(Swift.abs(raw))
-            return String(format: "%@%llu.%02llu", neg ? "-" : "", abs / 100, abs % 100)
-        case .uuid:
-            return (try? UUID(from: &buffer, type: .uuid, format: .binary, context: .default))?.uuidString
-
-        // ── Strings (treat as bytes-of-UTF-8) ──────────────────────────
-        case .text, .varchar, .bpchar, .char, .name, .cstring, .json, .xml:
-            return buffer.readString(length: buffer.readableBytes)
-        case .jsonb:
-            // jsonb prefixes a 1-byte version (currently always 1).
-            guard let ver: UInt8 = buffer.readInteger(), ver == 1 else { return nil }
-            return buffer.readString(length: buffer.readableBytes)
-
-        // ── Date / time / interval ─────────────────────────────────────
-        case .date:
-            // 4-byte signed days from 2000-01-01 (PG epoch).
-            guard let days = buffer.readInteger(as: Int32.self) else { return nil }
-            if days == Int32.max { return "infinity" }
-            if days == Int32.min { return "-infinity" }
-            let sec = TimeInterval(days) * 86_400 - pgEpochOffsetFromAppleEpoch
-            return dateOnlyFormatter.string(from: Date(timeIntervalSinceReferenceDate: sec))
-        case .timestamp, .timestamptz:
-            guard let us = buffer.readInteger(as: Int64.self) else { return nil }
-            if us == Int64.max { return "infinity" }
-            if us == Int64.min { return "-infinity" }
-            return formatTimestamp(us: us)
-        case .time:
-            guard let us = buffer.readInteger(as: Int64.self) else { return nil }
-            return formatTimeOfDay(us: us)
-        case .timetz:
-            guard let us = buffer.readInteger(as: Int64.self),
-                  let zoneSec = buffer.readInteger(as: Int32.self) else { return nil }
-            // PG sends the offset as seconds *west* of UTC; "+05:00" is -18000.
-            return formatTimeOfDay(us: us) + formatTZOffset(secondsWestOfUTC: Int(zoneSec))
-        case .interval:
-            // Layout: 8-byte microseconds + 4-byte days + 4-byte months.
-            guard let us = buffer.readInteger(as: Int64.self),
-                  let days = buffer.readInteger(as: Int32.self),
-                  let months = buffer.readInteger(as: Int32.self) else { return nil }
-            return formatInterval(us: us, days: Int(days), months: Int(months))
-
-        // ── Bit string ─────────────────────────────────────────────────
-        case .bit, .varbit:
-            // 4-byte length (in bits) + ceil(bits/8) bytes, MSB first.
-            guard let bits = buffer.readInteger(as: Int32.self), bits >= 0 else { return nil }
-            let byteCount = (Int(bits) + 7) / 8
-            guard let bytes = buffer.readBytes(length: byteCount) else { return nil }
-            var s = ""
-            s.reserveCapacity(Int(bits))
-            for i in 0 ..< Int(bits) {
-                let bit = (bytes[i / 8] >> (7 - (i % 8))) & 1
-                s.append(bit == 1 ? "1" : "0")
-            }
-            return s
-
-        // ── Network ────────────────────────────────────────────────────
-        case .inet, .cidr:
-            return formatInet(buffer: &buffer, alwaysShowMask: type == .cidr)
-        case .macaddr:
-            return formatMacaddr(buffer: &buffer, byteCount: 6)
-        case .macaddr8:
-            return formatMacaddr(buffer: &buffer, byteCount: 8)
-
-        // ── Geometric ──────────────────────────────────────────────────
-        case .point:
-            guard let x = readDouble(&buffer), let y = readDouble(&buffer) else { return nil }
-            return "(\(x),\(y))"
-        case .line:
-            guard let a = readDouble(&buffer),
-                  let b = readDouble(&buffer),
-                  let c = readDouble(&buffer) else { return nil }
-            return "{\(a),\(b),\(c)}"
-        case .lseg:
-            guard let x1 = readDouble(&buffer), let y1 = readDouble(&buffer),
-                  let x2 = readDouble(&buffer), let y2 = readDouble(&buffer) else { return nil }
-            return "[(\(x1),\(y1)),(\(x2),\(y2))]"
-        case .box:
-            guard let x1 = readDouble(&buffer), let y1 = readDouble(&buffer),
-                  let x2 = readDouble(&buffer), let y2 = readDouble(&buffer) else { return nil }
-            return "(\(x1),\(y1)),(\(x2),\(y2))"
-        case .circle:
-            guard let x = readDouble(&buffer), let y = readDouble(&buffer),
-                  let r = readDouble(&buffer) else { return nil }
-            return "<(\(x),\(y)),\(r)>"
-        case .path:
-            guard let closed: UInt8 = buffer.readInteger(),
-                  let n = buffer.readInteger(as: Int32.self), n >= 0 else { return nil }
-            var pts: [String] = []
-            pts.reserveCapacity(Int(n))
-            for _ in 0 ..< Int(n) {
-                guard let x = readDouble(&buffer), let y = readDouble(&buffer) else { return nil }
-                pts.append("(\(x),\(y))")
-            }
-            let body = pts.joined(separator: ",")
-            // closed=1 → parenthesized, closed=0 → bracketed (open path).
-            return closed == 0 ? "[\(body)]" : "(\(body))"
-        case .polygon:
-            guard let n = buffer.readInteger(as: Int32.self), n >= 0 else { return nil }
-            var pts: [String] = []
-            pts.reserveCapacity(Int(n))
-            for _ in 0 ..< Int(n) {
-                guard let x = readDouble(&buffer), let y = readDouble(&buffer) else { return nil }
-                pts.append("(\(x),\(y))")
-            }
-            return "(\(pts.joined(separator: ",")))"
-
-        // ── Bytea — skip rendering raw bytes ───────────────────────────
-        case .bytea:
-            return "<binary>"
-
-        // ── Range types ────────────────────────────────────────────────
-        case .int4Range:    return formatRange(buffer: &buffer, subtype: .int4)
-        case .int8Range:    return formatRange(buffer: &buffer, subtype: .int8)
-        case .numrange:     return formatRange(buffer: &buffer, subtype: .numeric)
-        case .tsrange:      return formatRange(buffer: &buffer, subtype: .timestamp)
-        case .tstzrange:    return formatRange(buffer: &buffer, subtype: .timestamptz)
-        case .daterange:    return formatRange(buffer: &buffer, subtype: .date)
-
-        // ── Multirange types ───────────────────────────────────────────
-        case .int4multirange:   return formatMultirange(buffer: &buffer, subtype: .int4)
-        case .int8multirange:   return formatMultirange(buffer: &buffer, subtype: .int8)
-        case .nummultirange:    return formatMultirange(buffer: &buffer, subtype: .numeric)
-        case .tsmultirange:     return formatMultirange(buffer: &buffer, subtype: .timestamp)
-        case .tstzmultirange:   return formatMultirange(buffer: &buffer, subtype: .timestamptz)
-        case .datemultirange:   return formatMultirange(buffer: &buffer, subtype: .date)
-
-        // ── Arrays ─────────────────────────────────────────────────────
-        // Element type comes from the array binary header itself, so we don't
-        // need a per-array-OID switch — anything matching the array OID list
-        // (or, conservatively, anything whose binary header parses) is fed
-        // through `formatArray`.
-        default:
-            if isArrayOID(type) {
-                return formatArray(buffer: &buffer)
-            }
-            // Unknown OIDs are most often user-defined composite types
-            // (CREATE TYPE x AS (...)). Try parsing as a composite — the
-            // binary layout is self-describing so a header that doesn't
-            // look like a composite naturally fails the validation guards
-            // and we fall through to the bytea label.
-            if let s = formatComposite(buffer: &buffer) {
-                return s
-            }
-            return nil
-        }
-    }
-
-    /// Seconds between Foundation's reference date (2001-01-01 UTC) and PG's
-    /// epoch (2000-01-01 UTC). 366 days; 2000 was a leap year.
-    private static let pgEpochOffsetFromAppleEpoch: TimeInterval = 31_622_400
-
-    private static func readDouble(_ buf: inout ByteBuffer) -> Double? {
-        buf.readInteger(as: UInt64.self).map { Double(bitPattern: $0) }
-    }
-
-    /// Formats `us` (microseconds since midnight) as "HH:MM:SS" or
-    /// "HH:MM:SS.uuuuuu" when fractional seconds are present.
-    private static func formatTimeOfDay(us: Int64) -> String {
-        let totalSec = us / 1_000_000
-        let frac = us % 1_000_000
-        let hh = totalSec / 3600
-        let mm = (totalSec % 3600) / 60
-        let ss = totalSec % 60
-        if frac == 0 {
-            return String(format: "%02lld:%02lld:%02lld", hh, mm, ss)
-        }
-        // Trim trailing zeros from the fractional part (matches PG's display).
-        var fracStr = String(format: "%06lld", frac)
-        while fracStr.last == "0" { fracStr.removeLast() }
-        return String(format: "%02lld:%02lld:%02lld.%@", hh, mm, ss, fracStr)
-    }
-
-    /// Converts PG's "seconds west of UTC" timezone offset to a "+HH:MM" /
-    /// "-HH:MM" suffix.
-    private static func formatTZOffset(secondsWestOfUTC: Int) -> String {
-        // east of UTC = -secondsWest
-        let east = -secondsWestOfUTC
-        let sign = east >= 0 ? "+" : "-"
-        let abs = Swift.abs(east)
-        let hh = abs / 3600
-        let mm = (abs % 3600) / 60
-        return String(format: "%@%02d:%02d", sign, hh, mm)
-    }
-
-    /// Renders a PG interval (months / days / microseconds) in PG's standard
-    /// text form, e.g. "1 year 2 mons 3 days 04:05:06.789".
-    private static func formatInterval(us: Int64, days: Int, months: Int) -> String {
-        var parts: [String] = []
-        if months != 0 {
-            let years = months / 12
-            let mons = months % 12
-            if years != 0 { parts.append("\(years) year\(Swift.abs(years) == 1 ? "" : "s")") }
-            if mons != 0 { parts.append("\(mons) mon\(Swift.abs(mons) == 1 ? "" : "s")") }
-        }
-        if days != 0 { parts.append("\(days) day\(Swift.abs(days) == 1 ? "" : "s")") }
-        if us != 0 {
-            let neg = us < 0
-            let absUs = neg ? -us : us
-            let totalSec = absUs / 1_000_000
-            let frac = absUs % 1_000_000
-            let hh = totalSec / 3600
-            let mm = (totalSec % 3600) / 60
-            let ss = totalSec % 60
-            let signed = (neg ? "-" : "") + String(format: "%02lld:%02lld:%02lld", hh, mm, ss)
-            if frac == 0 {
-                parts.append(signed)
-            } else {
-                var fracStr = String(format: "%06lld", frac)
-                while fracStr.last == "0" { fracStr.removeLast() }
-                parts.append("\(signed).\(fracStr)")
-            }
-        }
-        return parts.isEmpty ? "00:00:00" : parts.joined(separator: " ")
-    }
-
-    /// Decodes a PG range value. Layout: 1-byte flags + (per non-infinite
-    /// bound) 4-byte length + subtype payload. Empty ranges short-circuit
-    /// before any bound bytes are read.
-    private static func formatRange(buffer: inout ByteBuffer, subtype: PostgresDataType) -> String? {
-        guard let flags: UInt8 = buffer.readInteger() else { return nil }
-        if flags & 0x01 != 0 { return "empty" } // RANGE_EMPTY
-
-        let lowerInc = flags & 0x02 != 0
-        let upperInc = flags & 0x04 != 0
-        let lowerInf = flags & 0x08 != 0
-        let upperInf = flags & 0x10 != 0
-
-        func readBound() -> String? {
-            guard let len = buffer.readInteger(as: Int32.self), len >= 0 else { return nil }
-            guard var sub = buffer.readSlice(length: Int(len)) else { return nil }
-            return formatBinary(buffer: &sub, type: subtype)
-        }
-
-        let lo = lowerInf ? "" : (readBound() ?? "?")
-        let hi = upperInf ? "" : (readBound() ?? "?")
-        return "\(lowerInc ? "[" : "(")\(lo),\(hi)\(upperInc ? "]" : ")")"
-    }
-
-    /// Decodes a PG composite (record / row) binary payload. Layout:
-    /// 4-byte field count, then per field: 4-byte type OID + 4-byte length
-    /// (or -1 for NULL) + N bytes of subtype binary. Renders as PG's text
-    /// form, e.g. `(field1,field2,...)`. NULL fields show as empty between
-    /// commas to match PG's psql output.
-    ///
-    /// Field count is bounded to a sane upper limit so a buffer that *isn't*
-    /// a composite (e.g. random bytea) doesn't sail through validation.
-    /// Returns nil if the header looks wrong; caller falls back to `<binary>`.
-    private static func formatComposite(buffer: inout ByteBuffer) -> String? {
-        let start = buffer.readerIndex
-        guard let fieldCount = buffer.readInteger(as: Int32.self),
-              fieldCount >= 0, fieldCount <= 512
-        else {
-            buffer.moveReaderIndex(to: start)
-            return nil
-        }
-        if fieldCount == 0 { return "()" }
-
-        var fields: [String] = []
-        fields.reserveCapacity(Int(fieldCount))
-        for _ in 0 ..< Int(fieldCount) {
-            guard let fieldOID = buffer.readInteger(as: UInt32.self),
-                  let len = buffer.readInteger(as: Int32.self)
-            else {
-                buffer.moveReaderIndex(to: start)
-                return nil
-            }
-            if len < 0 {
-                fields.append("")
-                continue
-            }
-            guard var sub = buffer.readSlice(length: Int(len)) else {
-                buffer.moveReaderIndex(to: start)
-                return nil
-            }
-            let raw = formatBinary(buffer: &sub, type: PostgresDataType(fieldOID)) ?? ""
-            fields.append(quoteCompositeField(raw))
-        }
-        return "(\(fields.joined(separator: ",")))"
-    }
-
-    /// Quotes a composite field the way PG does in its text output: bare
-    /// content for simple values, double-quoted with backslash escapes when
-    /// the value contains a comma, parenthesis, quote, backslash, or
-    /// whitespace.
-    private static func quoteCompositeField(_ s: String) -> String {
-        if s.isEmpty { return "" }
-        let needsQuote = s.contains(where: { c in
-            c == "," || c == "(" || c == ")" || c == "\"" || c == "\\" || c.isWhitespace
-        })
-        if !needsQuote { return s }
-        let escaped = s
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        return "\"\(escaped)\""
-    }
-
-    /// Decodes a PG multirange — count followed by length-prefixed range
-    /// payloads. Renders as "{[a,b),[c,d)}".
-    private static func formatMultirange(buffer: inout ByteBuffer, subtype: PostgresDataType) -> String? {
-        guard let count = buffer.readInteger(as: Int32.self), count >= 0 else { return nil }
-        var ranges: [String] = []
-        ranges.reserveCapacity(Int(count))
-        for _ in 0 ..< Int(count) {
-            guard let len = buffer.readInteger(as: Int32.self), len >= 0,
-                  var sub = buffer.readSlice(length: Int(len)),
-                  let r = formatRange(buffer: &sub, subtype: subtype)
-            else { return nil }
-            ranges.append(r)
-        }
-        return "{\(ranges.joined(separator: ","))}"
-    }
-
-    /// Decodes a PG array. Header: ndim, hasnull, element OID, then per-dim
-    /// (dim length, lower bound), then (length, payload) per element. NULL
-    /// elements are signalled by length = -1.
-    private static func formatArray(buffer: inout ByteBuffer) -> String? {
-        guard let ndim = buffer.readInteger(as: Int32.self),
-              let _ = buffer.readInteger(as: Int32.self), // hasnull flag — informational, we just check len == -1 per element
-              let elemOID = buffer.readInteger(as: UInt32.self),
-              ndim >= 0, ndim <= 6
-        else { return nil }
-
-        if ndim == 0 { return "{}" }
-
-        var dims: [Int] = []
-        dims.reserveCapacity(Int(ndim))
-        for _ in 0 ..< Int(ndim) {
-            guard let dimLen = buffer.readInteger(as: Int32.self),
-                  let _ = buffer.readInteger(as: Int32.self), // lower bound — discarded; PG default is 1
-                  dimLen >= 0
-            else { return nil }
-            dims.append(Int(dimLen))
-        }
-
-        let total = dims.reduce(1, *)
-        let elemType = PostgresDataType(elemOID)
-        var elements: [String] = []
-        elements.reserveCapacity(total)
-        for _ in 0 ..< total {
-            guard let len = buffer.readInteger(as: Int32.self) else { return nil }
-            if len < 0 {
-                elements.append("NULL")
-                continue
-            }
-            guard var sub = buffer.readSlice(length: Int(len)) else { return nil }
-            elements.append(formatBinary(buffer: &sub, type: elemType) ?? "?")
-        }
-
-        return formatNestedArray(elements: elements[...], dims: dims, depth: 0)
-    }
-
-    /// Recursively reshapes a flat list of formatted elements into PG's nested
-    /// `{{a,b},{c,d}}` array text form.
-    private static func formatNestedArray(elements: ArraySlice<String>, dims: [Int], depth: Int) -> String {
-        if depth == dims.count - 1 {
-            return "{" + elements.map(quoteArrayElement).joined(separator: ",") + "}"
-        }
-        let chunkSize = dims.dropFirst(depth + 1).reduce(1, *)
-        var pieces: [String] = []
-        pieces.reserveCapacity(dims[depth])
-        var idx = elements.startIndex
-        for _ in 0 ..< dims[depth] {
-            let next = elements.index(idx, offsetBy: chunkSize)
-            pieces.append(formatNestedArray(elements: elements[idx ..< next], dims: dims, depth: depth + 1))
-            idx = next
-        }
-        return "{" + pieces.joined(separator: ",") + "}"
-    }
-
-    /// Quotes an array element the way PG does: bare for plain content, double
-    /// quoted with backslash escapes for content containing punctuation.
-    private static func quoteArrayElement(_ s: String) -> String {
-        if s == "NULL" { return "NULL" }
-        let needsQuote = s.isEmpty || s.contains(where: { c in
-            c == "," || c == "{" || c == "}" || c == "\"" || c == "\\" || c.isWhitespace
-        })
-        if !needsQuote { return s }
-        let escaped = s
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        return "\"\(escaped)\""
-    }
-
-    /// Decodes an `inet`/`cidr` payload from the supplied buffer (shared with
-    /// the recursive range/array decoders).
-    private static func formatInet(buffer: inout ByteBuffer, alwaysShowMask: Bool) -> String? {
-        guard let family: UInt8 = buffer.readInteger(),
-              let bits: UInt8 = buffer.readInteger(),
-              let _: UInt8 = buffer.readInteger(),
-              let nb: UInt8 = buffer.readInteger(),
-              let bytes = buffer.readBytes(length: Int(nb))
-        else { return nil }
-
-        let address: String
-        let maxBits: UInt8
-        switch family {
-        case 2:
-            guard bytes.count == 4 else { return nil }
-            address = bytes.map(String.init).joined(separator: ".")
-            maxBits = 32
-        case 3:
-            guard bytes.count == 16 else { return nil }
-            address = formatIPv6(bytes: bytes)
-            maxBits = 128
-        default:
-            return nil
-        }
-        return (alwaysShowMask || bits != maxBits) ? "\(address)/\(bits)" : address
-    }
-
-    /// Formats 16 raw IPv6 bytes as a colon-separated string, collapsing the
-    /// longest run of zero groups (length ≥ 2) to "::" per RFC 5952.
-    static func formatIPv6(bytes: [UInt8]) -> String {
-        var groups: [UInt16] = []
-        groups.reserveCapacity(8)
-        for i in stride(from: 0, to: 16, by: 2) {
-            groups.append((UInt16(bytes[i]) << 8) | UInt16(bytes[i + 1]))
-        }
-
-        var bestStart = -1, bestLen = 0
-        var curStart = -1, curLen = 0
-        for (i, g) in groups.enumerated() {
-            if g == 0 {
-                if curStart == -1 { curStart = i }
-                curLen += 1
-                if curLen > bestLen { bestStart = curStart; bestLen = curLen }
-            } else {
-                curStart = -1; curLen = 0
-            }
-        }
-
-        let hex: (UInt16) -> String = { String($0, radix: 16) }
-        guard bestLen >= 2 else {
-            return groups.map(hex).joined(separator: ":")
-        }
-        let head = groups[0 ..< bestStart].map(hex).joined(separator: ":")
-        let tail = groups[(bestStart + bestLen) ..< groups.count].map(hex).joined(separator: ":")
-        return "\(head)::\(tail)"
-    }
-
-    /// Formats a `macaddr`/`macaddr8` body (already past any preamble).
-    private static func formatMacaddr(buffer: inout ByteBuffer, byteCount: Int) -> String? {
-        guard let bytes = buffer.readBytes(length: byteCount), bytes.count == byteCount else { return nil }
-        return bytes.map { String(format: "%02x", $0) }.joined(separator: ":")
-    }
-
-    /// Whether the given OID is a built-in array type. Composite/user-defined
-    /// arrays (e.g. _user_role for an enum array) carry dynamic OIDs; for
-    /// those we fall back to PostgresNIO's String decoder (PG happens to send
-    /// arrays as text-format-friendly bytes for many common cases) rather
-    /// than mis-parse a composite as an array.
-    private static func isArrayOID(_ type: PostgresDataType) -> Bool {
-        switch type {
-        case .boolArray, .byteaArray, .charArray, .nameArray, .int2Array, .int2vectorArray,
-             .int4Array, .regprocArray, .textArray, .tidArray, .xidArray, .cidArray,
-             .oidvectorArray, .bpcharArray, .varcharArray, .int8Array, .pointArray,
-             .lsegArray, .pathArray, .boxArray, .float4Array, .float8Array, .polygonArray,
-             .oidArray, .aclitemArray, .macaddrArray, .inetArray, .timestampArray,
-             .dateArray, .timeArray, .timestamptzArray, .intervalArray, .numericArray,
-             .cstringArray, .timetzArray, .bitArray, .varbitArray, .refcursorArray,
-             .regprocedureArray, .regoperArray, .regoperatorArray, .regclassArray,
-             .regtypeArray, .recordArray, .pgLSNArray, .tsvectorArray, .gtsvectorArray,
-             .tsqueryArray, .regconfigArray, .regdictionaryArray, .jsonbArray,
-             .numrangeArray, .tsrangeArray, .tstzrangeArray, .daterangeArray,
-             .jsonpathArray, .regnamespaceArray, .regroleArray, .regcollationArray,
-             .int4multirangeArray, .nummultirangeArray, .tsmultirangeArray,
-             .tstzmultirangeArray, .datemultirangeArray, .int8multirangeArray,
-             .xid8Array, .xmlArray, .jsonArray, .lineArray, .cidrArray, .circleArray,
-             .macaddr8Array, .moneyArray, .int4RangeArray, .int8RangeArray:
-            return true
-        default:
-            return false
-        }
     }
 
     // MARK: - Error Formatting
@@ -2651,9 +1668,9 @@ actor DatabaseClient: PostgresClientProtocol {
             // they only identify the listed object inside a catalog session.
             let ddl = [.operator, .function, .procedure, .triggerFunction].contains(type)
                 ? try await Self.withCatalogSession(client: client) { connection in
-                    try await Self.firstString(connection.query(query, logger: connection.logger))
+                    try await PostgresSession.firstString(connection.query(query, logger: connection.logger))
                 }
-                : try await Self.firstString(client.query(query))
+                : try await PostgresSession.firstString(client.query(query))
             return ddl ?? "-- Definition not available"
         } catch let error as PSQLError {
             // Surface the server's actual error in the Definition pane instead
@@ -2662,15 +1679,6 @@ actor DatabaseClient: PostgresClientProtocol {
             // useful (e.g. "is an aggregate function") and should be readable.
             return "-- Error loading definition for \(schema).\(name):\n-- \(Self.formatPSQLError(error))"
         }
-    }
-
-    private static func firstString(_ rows: PostgresRowSequence) async throws -> String? {
-        for try await row in rows {
-            if let (value,) = try? row.decode(String.self) {
-                return value
-            }
-        }
-        return nil
     }
 
     /// Resolves one pg_proc entry into a typed `FunctionMetadata`. The Run sheet
@@ -3366,7 +2374,7 @@ actor DatabaseClient: PostgresClientProtocol {
                     }
                     throw AppError.validationFailed(["The trigger is no longer editable. Reload the table."])
                 }
-                let current = try await Self.firstString(connection.query("SELECT current_database()", logger: connection.logger))
+                let current = try await PostgresSession.firstString(connection.query("SELECT current_database()", logger: connection.logger))
                 guard current == database else { throw AppError.validationFailed(["The database changed. Reopen the trigger."]) }
                 try await connection.query("SET LOCAL lock_timeout = '5s'", logger: connection.logger)
                 try await connection.query(PostgresQuery(unsafeSQL: "LOCK TABLE \(relation) IN SHARE ROW EXCLUSIVE MODE"), logger: connection.logger)
