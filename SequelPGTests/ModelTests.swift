@@ -213,6 +213,28 @@ final class DBObjectTests: XCTestCase {
 }
 
 final class ColumnInfoTests: XCTestCase {
+    func testTypePickerModifierBoundsAndCatalogRoundTrip() {
+        for sql in ["varchar(1)", "character varying(10485760)", "numeric(1000,-1000)",
+                    "decimal(1,1000)", "timestamp(0) with time zone", "time(6) without time zone",
+                    "numeric", "boolean", "myschema.custom_type[]"] {
+            XCTAssertEqual(ColumnTypeDraft(sql).sql, sql)
+        }
+        for sql in ["varchar(0)", "varchar(10485761)", "numeric(1001)", "numeric(2,-1001)", "time(7)"] {
+            XCTAssertNil(ColumnTypeDraft(sql).sql)
+        }
+        XCTAssertEqual(ColumnTypeDraft("character varying(64)").displayType, "varchar")
+        XCTAssertEqual(ColumnTypeDraft("character varying(64)").displayParameter, "64")
+        XCTAssertEqual(ColumnTypeDraft("numeric(2,-3)").displayParameter, "2, -3")
+        XCTAssertEqual(ColumnTypeDraft("integer").displayParameter, "")
+        XCTAssertEqual(ColumnTypeDraft("numeric(10,2)").replacingParameters(with: "12, -3"), "numeric(12,-3)")
+        XCTAssertNil(ColumnTypeDraft("numeric").replacingParameters(with: "12,"))
+        XCTAssertNil(ColumnTypeDraft("integer").replacingParameters(with: "10"))
+        XCTAssertNil(ColumnTypeDraft("varchar").replacingParameters(with: "0"))
+        XCTAssertEqual(ColumnTypeDraft("varchar(64)").replacingParameters(with: ""), "varchar")
+        XCTAssertTrue(isValidTypeName("numeric(2,-3)"))
+        XCTAssertFalse(isValidTypeName("numeric(2,--3)"))
+    }
+
 
     func testIdentity() {
         let col = ColumnInfo(
@@ -239,6 +261,23 @@ final class ColumnInfoTests: XCTestCase {
         XCTAssertEqual(col.characterMaximumLength, 255)
     }
 
+    func testTypedDefaultLiteralsAndExpressions() {
+        for (type, expression, display) in [
+            ("integer", "'-2'::integer", "-2"),
+            ("boolean", "false", "false"),
+            ("date", "'2026-12-07'::date", "2026-12-07"),
+            ("jsonb", "'{}'::jsonb", "{}"),
+            ("public.status", "'active'::public.status", "active"),
+            ("timestamp with time zone", "CURRENT_TIMESTAMP", "CURRENT_TIMESTAMP"),
+            ("numeric", "'1.6'::integer", "'1.6'::integer"),
+        ] {
+            let column = ColumnInfo(name: "v", ordinalPosition: 1, dataType: type, isNullable: true,
+                                    columnDefault: expression, characterMaximumLength: nil)
+            XCTAssertEqual(column.displayedDefault, display)
+            XCTAssertEqual(column.columnDefault, expression)
+        }
+    }
+
     func testDefaultDisplaySimplifiesLiteralWithoutChangingCatalogExpression() {
         let examples: [(String?, String?)] = [
             ("'pending'::character varying", "pending"),
@@ -246,7 +285,10 @@ final class ColumnInfoTests: XCTestCase {
             ("''::character varying", "''"),
             ("nextval('items_id_seq'::regclass)", "nextval('items_id_seq'::regclass)"),
             ("now()", "now()"),
-            ("'pending'::text", "'pending'::text"),
+            ("'pending'::text", "pending"),
+            ("'NULL'::text", "'NULL'"),
+            ("'pending'::varchar(2)", "'pending'::varchar(2)"),
+            ("'pre'::text || 'fix'::text", "'pre'::text || 'fix'::text"),
             ("true", "true"),
             (nil, nil),
         ]

@@ -97,6 +97,11 @@ private let dangerousTypePatterns: Set<String> = [
 func isValidTypeName(_ type: String) -> Bool {
     let trimmed = type.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return false }
+    // The only signed modifier accepted here is PostgreSQL's numeric scale.
+    if let match = trimmed.lowercased().wholeMatch(of: /(?:numeric|decimal)\(\s*(\d+)\s*,\s*(-\d+)\s*\)/),
+       let precision = Int(match.1), let scale = Int(match.2) {
+        return (1...1000).contains(precision) && (-1000...0).contains(scale)
+    }
     // Must match safe character pattern
     let safePattern = /^[a-zA-Z_][a-zA-Z0-9_ ,.()\[\]]*$/
     guard trimmed.wholeMatch(of: safePattern) != nil else { return false }

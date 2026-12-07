@@ -2,6 +2,13 @@
 
 Changes specific to the [gitlares/SequelPG fork](https://github.com/gitlares/SequelPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 2026-12-07 · 0.4.0 build 42 · Structure grid and inline editing
+
+- Structure now shares the AppKit table and system font used for data results. The separate Structure implementation could leave a row unselected or take focus away when a double-click should open an editor. Sharing the table gives selection and editing one event path to maintain. Double-click an editable cell, press Return to save, or Escape to cancel.
+- Type and Length sit side by side. Edit character length, numeric precision and scale, or fractional-second precision with validation for the selected type. Custom type expressions are preserved.
+- Default shows simple text values such as `pending` while retaining significant casts, expressions and quotes that distinguish an empty string or the literal text `NULL`. Editing opens the stored SQL expression.
+- In a local Debug test on an M3 Pro, build 41 did not report the selected column through macOS Accessibility within two seconds. Build 42 registered all 20 column-name clicks (16 ms median, 30 ms p95) and opened the index editor on double-click. The test measured Structure selection latency only.
+
 ## 2026-12-07 · 0.4.0 build 41 · PostgreSQL 15 cloning
 
 - Bundle pg_dump and psql 15.20 and prefer them for PostgreSQL 15 sources. The five client pairs cover majors 15–19 and occupy an additional 9.23 MiB over build 40. The packaged app totals 109.87 MiB.

@@ -366,8 +366,8 @@ struct SuggestingTextField: View {
 /// Common PostgreSQL column type names offered by `SuggestingTextField`.
 enum PGTypeSuggestions {
     static let column = [
-        "text", "varchar(255)", "integer", "bigint", "smallint",
-        "boolean", "numeric", "numeric(10,2)", "real", "double precision",
+        "text", "varchar", "char", "integer", "bigint", "smallint",
+        "boolean", "numeric", "real", "double precision",
         "date", "timestamp", "timestamptz", "time", "timetz", "interval",
         "uuid", "jsonb", "json", "bytea", "serial", "bigserial",
     ]

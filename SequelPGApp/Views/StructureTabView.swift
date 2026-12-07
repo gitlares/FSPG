@@ -9,7 +9,7 @@ struct StructureTabView: View {
     @Environment(TableViewModel.self) var tableVM
     @Environment(NavigatorViewModel.self) var navigatorVM
 
-    @State private var typePickerColumn: String?
+    @State private var typePopover: NSPopover?
     @State private var selectedColumnId: String?
     @State private var showAddColumn = false
     @State private var showCreateIndex = false
@@ -31,22 +31,6 @@ struct StructureTabView: View {
 
     @State private var metadataSection = MetadataSection.indexes
     @State private var selectedIndexID: IndexInfo.ID?
-    private let cellFont = Font.system(size: 12, weight: .regular, design: .monospaced)
-
-    // Inline editing state
-    @State private var editingField: CellEdit?
-
-    private enum EditableField {
-        case name, defaultValue, indexName
-    }
-
-    private struct CellEdit {
-        let id = UUID()
-        let tabID: UUID?
-        let rowID: String
-        let field: EditableField
-    }
-
     private var isTable: Bool {
         navigatorVM.selectedObject?.type == .table
     }
@@ -91,22 +75,11 @@ struct StructureTabView: View {
         .disabled(appVM.structureChangeStatus == .applying)
         .background(Theme.bg)
         .onChange(of: appVM.activeTabId) { _, _ in
-            cancelFieldEdit()
-            typePickerColumn = nil
+            typePopover?.close()
             selectedColumnId = nil
             selectedIndexID = nil
         }
-        .onChange(of: selectedColumnId) { _, selection in
-            if let edit = editingField, edit.field != .indexName, edit.rowID != selection {
-                cancelFieldEdit(edit.id)
-            }
-        }
-        .onChange(of: selectedIndexID) { _, selection in
-            if let edit = editingField, edit.field == .indexName, edit.rowID != selection {
-                cancelFieldEdit(edit.id)
-            }
-        }
-        .onChange(of: metadataSection) { _, _ in cancelFieldEdit() }
+        .onDisappear { typePopover?.close() }
         .sheet(isPresented: $showAddColumn) {
             AddColumnSheet { name, dataType, nullable, defaultValue, catalog in
                 Task { await appVM.addColumn(name: name, dataType: dataType, nullable: nullable, defaultValue: defaultValue, catalogType: catalog) }
@@ -247,104 +220,109 @@ struct StructureTabView: View {
             }
             .padding(.horizontal, 10)
             .padding(.top, 6)
-            Table(tableVM.columns, selection: $selectedColumnId) {
-                TableColumn("#") { col in
-                    Text("\(col.ordinalPosition)")
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                }
-                .width(min: 28, ideal: 36, max: 44)
-
-                TableColumn("Name") { col in
-                    HStack(spacing: 4) {
-                        if col.isPrimaryKey {
-                            Image(systemName: "key.fill")
-                                .font(.caption2)
-                                .foregroundStyle(Theme.amber)
-                                .help("Primary key")
-                        }
-                        editableCell(column: col, field: .name, value: col.name)
+            let rows = tableVM.columns
+            DataGridView(
+                rowCount: rows.count, resultRevision: tableVM.columnsRevision,
+                columns: Self.columnHeaders, selectedRowIndex: selection($selectedColumnId, in: rows),
+                sortAscending: true, onSelectionChanged: { _ in }, onColumnHeaderClicked: { _ in },
+                onDoubleClick: { _, _ in }, onDeleteSelected: {},
+                contextMenuItems: { row in
+                    guard isTable, rows.indices.contains(row) else { return [] }
+                    let col = rows[row]
+                    return [.init(title: "Drop Column “\(col.name)”…", isDestructive: true) { dropConfirmColumn = col }]
+                }, cellContent: { row, field in
+                    guard rows.indices.contains(row) else { return nil }
+                    let col = rows[row]
+                    switch field {
+                    case 0: return Self.cell(String(col.ordinalPosition))
+                    case 1: return .init(text: col.name, kind: .text, badge: .plain, foreignTable: nil,
+                                         isPrimaryKey: col.isPrimaryKey)
+                    case 2: return Self.cell(ColumnTypeDraft(col.formattedDataType).displayType)
+                    case 3: return Self.cell(col.characterMaximumLength.map(String.init) ?? ColumnTypeDraft(col.formattedDataType).displayParameter)
+                    case 4: return Self.cell(col.isNullable ? "Yes" : "No")
+                    default: return Self.cell(col.displayedDefault ?? "—")
                     }
-                }
-                .width(min: 120, ideal: 200)
-
-                TableColumn("Type") { col in
-                    if isTable {
-                        Button {
-                            cancelFieldEdit()
-                            selectedColumnId = col.id
-                            typePickerColumn = col.id
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(col.formattedDataType).font(cellFont).lineLimit(1)
-                                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+                }, allowsMultipleSelection: false, allowsSorting: false, inlineEdit: { row, field in
+                    guard isTable, rows.indices.contains(row) else { return nil }
+                    let col = rows[row], tab = appVM.activeTabId
+                    if field == 3 {
+                        let draft = ColumnTypeDraft(col.formattedDataType)
+                        guard let hint = draft.parameterHint else { return nil }
+                        return .init(value: draft.displayParameter, hint: hint,
+                                     isValid: { draft.replacingParameters(with: $0) != nil }) { input in
+                            guard let sql = draft.replacingParameters(with: input), sql != draft.sql else { return }
+                            Task { @MainActor in
+                                guard tab == appVM.activeTabId else { return }
+                                await appVM.changeColumnType(columnName: col.name, newType: sql)
                             }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Choose type for " + col.name)
-                        .help("Choose a PostgreSQL type")
-                        .popover(isPresented: Binding(get: { typePickerColumn == col.id }, set: { if !$0 { typePickerColumn = nil } })) {
-                            StructureTypePicker(current: col.formattedDataType, load: appVM.columnTypeCatalog) { type, custom in
-                                let tab = appVM.activeTabId
-                                typePickerColumn = nil
-                                Task {
-                                    guard appVM.activeTabId == tab else { return }
+                    }
+                    guard field == 1 || field == 5 else { return nil }
+                    let original = field == 1 ? col.name : col.columnDefault ?? ""
+                    return .init(value: original) { draft in
+                        let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard value != original, field == 5 || !value.isEmpty else { return }
+                        Task { @MainActor in
+                            guard tab == appVM.activeTabId else { return }
+                            if field == 1 { await appVM.renameColumn(oldName: col.name, newName: value) }
+                            else { await appVM.changeColumnDefault(columnName: col.name, newDefault: value) }
+                        }
+                    }
+                }, control: { row, field in
+                    guard isTable, rows.indices.contains(row) else { return nil }
+                    let col = rows[row]
+                    if field == 2 {
+                        return .init(title: ColumnTypeDraft(col.formattedDataType).displayType, accessibilityLabel: "Choose type for " + col.name,
+                                     checked: nil) { button in
+                            selectedColumnId = col.id
+                            typePopover?.close()
+                            let popover = NSPopover(), tab = appVM.activeTabId
+                            popover.behavior = .transient
+                            popover.contentViewController = NSHostingController(rootView: StructureTypePicker(
+                                current: col.formattedDataType, load: appVM.columnTypeCatalog, close: { [weak popover] in popover?.close() }
+                            ) { [weak popover] type, custom in
+                                popover?.close()
+                                Task { @MainActor in
+                                    guard tab == appVM.activeTabId else { return }
                                     await appVM.changeColumnType(columnName: col.name, newType: type, catalogType: custom)
                                 }
-                            }
+                            })
+                            typePopover = popover
+                            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
                         }
-                    } else {
-                        Text(col.formattedDataType).font(cellFont)
                     }
-                }
-                .width(min: 100, ideal: 150)
-
-                TableColumn("Nullable") { col in
-                    if isTable {
-                        Toggle("Nullable", isOn: Binding(
-                            get: { col.isNullable },
-                            set: { newValue in
-                                Task { await appVM.toggleColumnNullable(columnName: col.name, nullable: newValue) }
-                            }
-                        ))
-                        .toggleStyle(.checkbox)
-                        .labelsHidden()
-                        .help(col.isNullable ? "Allows NULL — click to add NOT NULL" : "NOT NULL — click to allow NULL")
-                    } else {
-                        Text(col.isNullable ? "Yes" : "No")
-                            .foregroundStyle(.secondary)
+                    if field == 4 {
+                        return .init(title: "", accessibilityLabel: "Nullable", checked: col.isNullable) { button in
+                            let nullable = button.state == .on
+                            button.state = col.isNullable ? .on : .off
+                            selectedColumnId = col.id
+                            Task { await appVM.toggleColumnNullable(columnName: col.name, nullable: nullable) }
+                        }
                     }
+                    return nil
                 }
-                .width(min: 56, ideal: 64, max: 80)
-
-                TableColumn("Default") { col in
-                    editableCell(column: col, field: .defaultValue, value: col.columnDefault ?? "",
-                                 displayValue: col.displayedDefault)
-                        .help(col.columnDefault ?? "")
-                }
-                .width(min: 100, ideal: 180)
-
-                TableColumn("Length") { col in
-                    if let len = col.characterMaximumLength {
-                        Text("\(len)")
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("")
-                    }
-                }
-                .width(min: 50, ideal: 60, max: 80)
-            }
-            .font(cellFont)
-            .tableStyle(.bordered(alternatesRowBackgrounds: true))
-            .contextMenu(forSelectionType: String.self) { ids in
-                if isTable, let id = ids.first, let col = tableVM.columns.first(where: { $0.id == id }) {
-                    Button("Drop Column \u{201C}\(col.name)\u{201D}…", role: .destructive) {
-                        dropConfirmColumn = col
-                    }
-                }
-            }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private static let columnHeaders = headers([("#", 36), ("Name", 200), ("Type", 190),
+                                                ("Length", 64), ("Nullable", 64), ("Default", 180)])
+    private static let indexHeaders = headers([("Name", 260), ("Columns", 200), ("Method", 85), ("Attributes", 120)])
+
+    private static func headers(_ fields: [(String, CGFloat)]) -> [DataGridView.Column] {
+        fields.enumerated().map { id, field in
+            .init(id: id, title: field.0, rawName: field.0, minWidth: min(55, field.1), initialWidth: field.1)
+        }
+    }
+
+    private static func cell(_ text: String) -> DataGridView.Cell {
+        .init(text: text, kind: .text, badge: .plain, foreignTable: nil)
+    }
+
+    private func selection<Row: Identifiable>(_ id: Binding<String?>, in rows: [Row]) -> Binding<Int?> where Row.ID == String {
+        Binding(get: { id.wrappedValue.flatMap { selected in rows.firstIndex { $0.id == selected } } },
+                set: { row in id.wrappedValue = row.flatMap { rows.indices.contains($0) ? rows[$0].id : nil } })
     }
 
     // MARK: - Indexes
@@ -387,29 +365,40 @@ struct StructureTabView: View {
             .background(.bar)
             Divider()
             if metadataSection == .indexes {
-                Table(tableVM.indexes, selection: $selectedIndexID) {
-                    TableColumn("Name") { index in
-                        editorCell(rowID: index.id, field: .indexName, value: index.name,
-                                   select: { selectedIndexID = index.id }) { name in
-                            await appVM.renameIndex(index, to: name)
-                            if selectedIndexID == index.id,
-                               let renamed = tableVM.indexes.first(where: { $0.name == name && $0.table == index.table && $0.schema == index.schema }) {
-                                selectedIndexID = renamed.id
+                let rows = tableVM.indexes
+                DataGridView(
+                    rowCount: rows.count, resultRevision: tableVM.indexesRevision,
+                    columns: Self.indexHeaders, selectedRowIndex: selection($selectedIndexID, in: rows),
+                    sortAscending: true, onSelectionChanged: { _ in }, onColumnHeaderClicked: { _ in },
+                    onDoubleClick: { _, _ in }, onDeleteSelected: {}, contextMenuItems: { _ in [] },
+                    cellContent: { row, field in
+                        guard rows.indices.contains(row) else { return nil }
+                        let index = rows[row]
+                        switch field {
+                        case 0: return Self.cell(index.name)
+                        case 1: return Self.cell(index.columns.joined(separator: ", "))
+                        case 2: return Self.cell(index.method)
+                        default: return Self.cell([index.isPrimary ? "Primary" : (index.isUnique ? "Unique" : ""),
+                                                   index.isPartial ? "Partial" : ""].filter { !$0.isEmpty }.joined(separator: ", "))
+                        }
+                    }, allowsMultipleSelection: false, allowsSorting: false, inlineEdit: { row, field in
+                        guard isTable, field == 0, rows.indices.contains(row) else { return nil }
+                        let index = rows[row], tab = appVM.activeTabId
+                        return .init(value: index.name) { draft in
+                            let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !name.isEmpty, name != index.name else { return }
+                            Task { @MainActor in
+                                guard tab == appVM.activeTabId else { return }
+                                await appVM.renameIndex(index, to: name)
+                                if selectedIndexID == index.id,
+                                   let renamed = tableVM.indexes.first(where: { $0.name == name && $0.table == index.table && $0.schema == index.schema }) {
+                                    selectedIndexID = renamed.id
+                                }
                             }
                         }
-                        .help("Double-click to rename index")
                     }
-                    .width(min: 160, ideal: 260)
-                    TableColumn("Columns") { Text($0.columns.joined(separator: ", ")) }
-                    TableColumn("Method") { Text($0.method) }
-                    .width(min: 65, ideal: 85, max: 110)
-                    TableColumn("Attributes") { index in
-                        Text([index.isPrimary ? "Primary" : (index.isUnique ? "Unique" : ""), index.isPartial ? "Partial" : ""]
-                            .filter { !$0.isEmpty }.joined(separator: ", "))
-                    }
-                }
-                .font(cellFont)
-                .tableStyle(.bordered(alternatesRowBackgrounds: true))
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay {
                     if tableVM.indexes.isEmpty { emptyNote("No indexes.") }
                 }
@@ -422,6 +411,7 @@ struct StructureTabView: View {
                             .fixedSize()
                             .padding(6)
                     }
+                    .frame(height: 26)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 BottomBar {
@@ -694,80 +684,28 @@ struct StructureTabView: View {
         .buttonStyle(.borderless)
     }
 
-    // MARK: - Inline Editing
-
-    @ViewBuilder
-    private func editableCell(
-        column: ColumnInfo, field: EditableField, value: String, displayValue: String? = nil
-    ) -> some View {
-        editorCell(rowID: column.id, field: field, value: value, displayValue: displayValue,
-                   select: { selectedColumnId = column.id }) { newValue in
-            switch field {
-            case .name: await appVM.renameColumn(oldName: column.name, newName: newValue)
-            case .defaultValue: await appVM.changeColumnDefault(columnName: column.name, newDefault: newValue)
-            case .indexName: break
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func editorCell(rowID: String, field: EditableField, value: String, displayValue: String? = nil,
-                            select: @escaping () -> Void, save: @escaping (String) async -> Void) -> some View {
-        if isTable,
-           let edit = editingField,
-           edit.rowID == rowID,
-           edit.field == field {
-            StructureCellEditor(value: value, submit: { draft in
-                guard edit.id == editingField?.id, edit.tabID == appVM.activeTabId else { return }
-                let newValue = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                cancelFieldEdit(edit.id)
-                guard newValue != value, !newValue.isEmpty || field == .defaultValue else { return }
-                Task { @MainActor in
-                    guard edit.tabID == appVM.activeTabId else { return }
-                    await save(newValue)
-                }
-            }, cancel: { cancelFieldEdit(edit.id) })
-            .id(edit.id)
-        } else {
-            Text(displayValue ?? (value.isEmpty ? "—" : value))
-                .font(cellFont)
-                .foregroundStyle(value.isEmpty ? .tertiary : .primary)
-                .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) {
-                    guard isTable else { return }
-                    select()
-                    editingField = CellEdit(tabID: appVM.activeTabId, rowID: rowID, field: field)
-                }
-        }
-    }
-
-    private func cancelFieldEdit(_ id: UUID? = nil) {
-        if let id, editingField?.id != id {
-            return
-        }
-        editingField = nil
-    }
 }
 
 private struct StructureTypePicker: View {
     let current: String
     let creating: Bool
+    let close: (() -> Void)?
     let load: () async throws -> [DBObject]
     let apply: (String, DBObject?) -> Void
     @State private var search = ""
-    @State private var draft: String
+    @State private var draft: ColumnTypeDraft
     @State private var custom: DBObject?
     @State private var catalog: [DBObject] = []
     @State private var catalogError: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(current: String, creating: Bool = false, load: @escaping () async throws -> [DBObject], apply: @escaping (String, DBObject?) -> Void) {
+    init(current: String, creating: Bool = false, load: @escaping () async throws -> [DBObject], close: (() -> Void)? = nil, apply: @escaping (String, DBObject?) -> Void) {
+        self.close = close
         self.creating = creating
         self.current = current
         self.load = load
         self.apply = apply
-        _draft = State(initialValue: current)
+        _draft = State(initialValue: ColumnTypeDraft(current))
     }
 
     var body: some View {
@@ -789,84 +727,58 @@ private struct StructureTypePicker: View {
             .frame(height: 165)
             if let catalogError { Text(catalogError).font(.caption).foregroundStyle(.secondary) }
             Divider()
-            TextField("Type and optional parameters", text: Binding(get: { draft }, set: { draft = $0; custom = nil }))
+            TextField("Type", text: Binding(get: { draft.base }, set: { draft = ColumnTypeDraft($0); custom = nil }))
                 .textFieldStyle(.roundedBorder)
+            if custom == nil {
+                switch draft.modifier {
+                case .length:
+                    parameterField("Length", hint: "1–10,485,760 characters", value: $draft.parameter)
+                case .numeric:
+                    parameterField("Precision", hint: "1–1,000 digits", value: $draft.parameter)
+                    parameterField("Scale", hint: "−1,000–1,000 (PostgreSQL 15+)", value: $draft.scale)
+                case .fractionalSeconds:
+                    parameterField("Precision", hint: "0–6 fractional digits", value: $draft.parameter)
+                case nil: EmptyView()
+                }
+            }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(creating ? "Choose" : "Apply") { apply(draft, custom) }
+                Button("Cancel") { if let close { close() } else { dismiss() } }.keyboardShortcut(.cancelAction)
+                Button(creating ? "Choose" : "Apply") { if let sql = draft.sql { apply(sql, custom) } }
                     .keyboardShortcut(.defaultAction)
-                    .disabled((custom == nil && !isValidTypeName(draft)) || draft == current)
+                    .disabled(draft.sql == nil || (custom == nil && !isValidTypeName(draft.sql ?? "")) || draft == ColumnTypeDraft(current))
             }
         }
         .padding(12)
-        .frame(width: 288)
+        .frame(width: 330)
         .task {
             do { catalog = try await load() }
             catch { if !Task.isCancelled { catalogError = error.localizedDescription } }
         }
     }
 
+    private func parameterField(_ label: String, hint: String, value: Binding<String>) -> some View {
+        HStack {
+            Text(label)
+            TextField("Optional", text: value)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel(label)
+                .frame(width: 75)
+            Text(hint).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     private func option(_ name: String, object: DBObject?) -> some View {
-        Button { draft = name; custom = object } label: {
+        Button { draft = ColumnTypeDraft(name); custom = object } label: {
             HStack {
                 Text(name)
                 Spacer()
-                if name == draft { Image(systemName: "checkmark") }
+                if name == draft.base { Image(systemName: "checkmark") }
             }
             .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// A field exists only for the cell being edited. Let AppKit keep the draft
-/// until Return, so typing does not invalidate the two tables.
-private struct StructureCellEditor: NSViewRepresentable {
-    let value: String
-    let submit: (String) -> Void
-    let cancel: () -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSTextField {
-        let field = Field(string: value)
-        field.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
-        field.isBordered = false
-        field.drawsBackground = false
-        field.focusRingType = .none
-        field.delegate = context.coordinator
-        return field
-    }
-
-    func updateNSView(_ field: NSTextField, context: Context) {
-        context.coordinator.editor = self
-    }
-
-    final class Field: NSTextField {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let window = self.window else { return }
-                window.makeFirstResponder(self)
-                self.selectText(nil)
-            }
-        }
-    }
-
-    final class Coordinator: NSObject, NSTextFieldDelegate {
-        var editor: StructureCellEditor
-        init(_ editor: StructureCellEditor) { self.editor = editor }
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-            switch command {
-            case #selector(NSResponder.insertNewline(_:)): editor.submit(textView.string)
-            case #selector(NSResponder.cancelOperation(_:)): editor.cancel()
-            default: return false
-            }
-            return true
-        }
     }
 }
 

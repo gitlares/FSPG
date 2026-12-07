@@ -45,6 +45,7 @@ extension Scenarios {
                 setupSQL: [
                     "DROP TABLE IF EXISTS qa.ui_structure",
                     "CREATE TABLE qa.ui_structure (old_name text, other_column integer, status varchar(32) DEFAULT 'pending')",
+                    "CREATE INDEX ui_structure_status_idx ON qa.ui_structure(status)",
                 ],
                 requiresForeground: true
             ) { ui in
@@ -54,6 +55,13 @@ extension Scenarios {
                     try ui.fill(id: A11yID.Navigator.filter, "ui_structure")
                     try ui.openObject(schema: "qa", name: "ui_structure")
                     try ui.mode("Structure")
+                }
+                try ui.step("rename an already selected index") {
+                    try ui.clickStructureCell("ui_structure_status_idx", count: 1)
+                    try ui.clickStructureCell("ui_structure_status_idx")
+                    try ui.replaceStructureValue("ui_structure_status_idx", with: "ui_structure_status_renamed")
+                    try ui.key("return")
+                    try ui.expect(.text("ui_structure_status_renamed"))
                 }
                 try ui.step("change cells without saving the draft") {
                     try ui.clickStructureCell("old_name", count: 1)

@@ -750,6 +750,7 @@ struct DataGridView: NSViewRepresentable {
         let title: String
         let rawName: String
         let minWidth: CGFloat
+        var initialWidth: CGFloat? = nil
     }
 
     struct Cell {
@@ -757,6 +758,7 @@ struct DataGridView: NSViewRepresentable {
         let kind: CellRenderKind
         let badge: FieldEditorKind
         let foreignTable: String?
+        var isPrimaryKey = false
     }
 
     struct MenuItem {
@@ -787,6 +789,25 @@ struct DataGridView: NSViewRepresentable {
     /// default multi-select toggle), false to fall through to normal handling.
     var onCmdClick: ((Int, Int) -> Bool)? = nil
 
+    struct InlineEdit {
+        let value: String
+        var hint: String? = nil
+        var isValid: (String) -> Bool = { _ in true }
+        let save: (String) -> Void
+    }
+
+    struct Control {
+        let title: String
+        let accessibilityLabel: String
+        let checked: Bool?
+        let action: (NSButton) -> Void
+    }
+
+    var allowsMultipleSelection = true
+    var allowsSorting = true
+    var inlineEdit: ((Int, Int) -> InlineEdit?)?
+    var control: ((Int, Int) -> Control?)?
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
@@ -805,7 +826,7 @@ struct DataGridView: NSViewRepresentable {
         tableView.allowsEmptySelection = true
         // Multi-selection enabled — Shift-click extends to a contiguous range,
         // Cmd-click toggles individual rows in/out of the selection.
-        tableView.allowsMultipleSelection = true
+        tableView.allowsMultipleSelection = allowsMultipleSelection
         tableView.allowsColumnSelection = false
         tableView.allowsColumnReordering = false
         tableView.allowsColumnResizing = true
@@ -876,6 +897,7 @@ struct DataGridView: NSViewRepresentable {
             || coordinator.lastReloadSortKey != (sortColumnName ?? "")
             || coordinator.lastReloadSortAscending != sortAscending
         if dataChanged {
+            coordinator.endEdit()
             tableView.reloadData()
             coordinator.lastReloadRowCount = rowCount
             coordinator.lastReloadResultRevision = resultRevision
@@ -915,17 +937,17 @@ struct DataGridView: NSViewRepresentable {
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier(rawValue: String(col.id)))
         column.title = col.title
         column.minWidth = col.minWidth
-        column.width = max(col.minWidth, 140)
+        column.width = col.initialWidth ?? max(col.minWidth, 140)
         column.resizingMask = .userResizingMask
         // Sort descriptor key uses the raw column name so we can map it back
         // to the caller's sort callback (which expects the SQL column name).
-        column.sortDescriptorPrototype = NSSortDescriptor(key: col.rawName, ascending: true)
+        if allowsSorting { column.sortDescriptorPrototype = NSSortDescriptor(key: col.rawName, ascending: true) }
         return column
     }
 
     // MARK: - Coordinator
 
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
+    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate, NSTextFieldDelegate {
         var parent: DataGridView
         weak var tableView: NSTableView?
         private let cellIdentifier = NSUserInterfaceItemIdentifier(rawValue: "DataGridCell")
@@ -969,6 +991,14 @@ struct DataGridView: NSViewRepresentable {
                   row >= 0, row < parent.rowCount
             else { return nil }
 
+            if let control = parent.control?(row, colId) {
+                let id = NSUserInterfaceItemIdentifier(control.checked == nil ? "GridAction" : "GridCheckbox")
+                let button = tableView.makeView(withIdentifier: id, owner: self) as? CellButton ?? CellButton()
+                button.identifier = id
+                button.configure(control)
+                return button
+            }
+
             let cellView = tableView.makeView(withIdentifier: cellIdentifier, owner: self) as? GridCellView
                 ?? GridCellView()
             cellView.identifier = cellIdentifier
@@ -986,6 +1016,7 @@ struct DataGridView: NSViewRepresentable {
             // up the full set via NSTableView.selectedRowIndexes directly.
             let newIdx: Int? = tv.selectedRow >= 0 ? tv.selectedRow : nil
             if parent.selectedRowIndex != newIdx {
+                endEdit()
                 parent.selectedRowIndex = newIdx
                 parent.onSelectionChanged(newIdx)
             }
@@ -998,6 +1029,78 @@ struct DataGridView: NSViewRepresentable {
             guard row >= 0, col >= 0,
                   let colId = Int(tv.tableColumns[col].identifier.rawValue) else { return }
             parent.onDoubleClick(row, colId)
+        }
+
+        func beginInlineEdit(in tv: NSTableView, row: Int, column: Int) -> Bool {
+            guard row >= 0, row < parent.rowCount, tv.tableColumns.indices.contains(column),
+                  let colId = Int(tv.tableColumns[column].identifier.rawValue),
+                  let edit = parent.inlineEdit?(row, colId),
+                  let cell = tv.view(atColumn: column, row: row, makeIfNecessary: true) as? GridCellView else { return false }
+            if tv.selectedRow != row { tv.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false) }
+            endEdit()
+            let field = NSTextField(string: edit.value)
+            field.font = GridCellView.valueFont
+            field.frame = cell.bounds.insetBy(dx: 2, dy: 0)
+            field.autoresizingMask = [.width, .height]
+            field.delegate = self
+            cell.addSubview(field)
+            activeField = field
+            inlineEdit = edit
+            field.toolTip = edit.hint
+            field.setAccessibilityHelp(edit.hint)
+            if tv.window?.makeFirstResponder(field) == true {
+                field.currentEditor()?.selectAll(nil)
+            } else {
+                endEdit()
+            }
+            return true
+        }
+
+        private weak var activeField: NSTextField?
+        private var inlineEdit: InlineEdit?
+        private var validationPopover: NSPopover?
+
+        func endEdit() {
+            let field = activeField
+            activeField = nil
+            validationPopover?.close()
+            validationPopover = nil
+            inlineEdit = nil
+            field?.delegate = nil
+            field?.removeFromSuperview()
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField, field === activeField else { return }
+            endEdit()
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            guard control === activeField else { return false }
+            switch command {
+            case #selector(NSResponder.insertNewline(_:)):
+                guard let inlineEdit, let field = activeField else { return false }
+                let value = textView.string
+                guard inlineEdit.isValid(value) else {
+                    validationPopover?.close()
+                    let popover = NSPopover()
+                    popover.animates = false
+                    popover.behavior = .semitransient
+                    popover.contentViewController = NSHostingController(rootView: Text(inlineEdit.hint ?? "Invalid value").padding(8))
+                    validationPopover = popover
+                    popover.show(relativeTo: field.bounds, of: field, preferredEdge: .maxY)
+                    return true
+                }
+                let save = inlineEdit.save
+                endEdit()
+                tableView?.window?.makeFirstResponder(tableView)
+                save(value)
+            case #selector(NSResponder.cancelOperation(_:)):
+                endEdit()
+                tableView?.window?.makeFirstResponder(tableView)
+            default: return false
+            }
+            return true
         }
 
         // MARK: Context menu
@@ -1028,11 +1131,31 @@ struct DataGridView: NSViewRepresentable {
         }
     }
 
+    private final class CellButton: NSButton {
+        var performAction: ((NSButton) -> Void)?
+        func configure(_ control: Control) {
+            setButtonType(control.checked == nil ? .momentaryPushIn : .switch)
+            isBordered = false
+            image = control.checked == nil ? NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil) : nil
+            if control.checked == nil { imagePosition = .imageTrailing }
+            title = control.title
+            font = GridCellView.valueFont
+            alignment = .left
+            if let checked = control.checked { state = checked ? .on : .off }
+            setAccessibilityLabel(control.accessibilityLabel)
+            toolTip = control.accessibilityLabel
+            performAction = control.action
+            target = self
+            action = #selector(activate)
+        }
+        @objc private func activate() { performAction?(self) }
+    }
+
     private final class GridCellView: NSTableCellView {
-        private static let valueFont = NSFont.monospacedSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        static let valueFont = NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         private static let labelHeight = ceil(valueFont.ascender - valueFont.descender + valueFont.leading) + 2
         private static let symbols = Dictionary(uniqueKeysWithValues:
-            ["curlybraces", "list.bullet.rectangle", "switch.2", "text.alignleft", "circle.fill", "arrow.up.right.square"].compactMap { name in
+            ["key.fill", "curlybraces", "list.bullet.rectangle", "switch.2", "text.alignleft", "circle.fill", "arrow.up.right.square"].compactMap { name in
                 NSImage(systemSymbolName: name, accessibilityDescription: nil).map { (name, $0) }
             })
 
@@ -1073,8 +1196,9 @@ struct DataGridView: NSViewRepresentable {
             }
             let badgeKind = content?.badge ?? .plain
             badge.image = badgeKind == .plain ? nil : Self.symbols[badgeKind.badgeIcon]
+            if content?.isPrimaryKey == true { badge.image = Self.symbols["key.fill"] }
             badge.isHidden = badge.image == nil
-            if !badge.isHidden { badge.contentTintColor = NSColor(badgeKind.badgeColor).withAlphaComponent(0.7) }
+            if !badge.isHidden { badge.contentTintColor = content?.isPrimaryKey == true ? .systemOrange : NSColor(badgeKind.badgeColor).withAlphaComponent(0.7) }
             indicator.isHidden = kind != .boolean
             if !indicator.isHidden { indicator.contentTintColor = isTrue ? .systemGreen : .tertiaryLabelColor }
             foreignKey.isHidden = content?.foreignTable == nil
@@ -1107,7 +1231,10 @@ struct DataGridView: NSViewRepresentable {
 
         // Labels are display-only; let NSTableView handle selection and edits.
         override func hitTest(_ point: NSPoint) -> NSView? {
-            frame.contains(point) ? self : nil
+            if let editor = subviews.last as? NSTextField, editor !== label {
+                return super.hitTest(point)
+            }
+            return frame.contains(point) ? self : nil
         }
 
         // Required so the first click on the table — even when the table
@@ -1145,6 +1272,10 @@ struct DataGridView: NSViewRepresentable {
         var onCmdClick: ((Int, Int) -> Bool)?
 
         override func mouseDown(with event: NSEvent) {
+            if event.clickCount == 2, let coordinator = delegate as? Coordinator {
+                let point = convert(event.locationInWindow, from: nil)
+                if coordinator.beginInlineEdit(in: self, row: row(at: point), column: column(at: point)) { return }
+            }
             if event.modifierFlags.contains(.command), let onCmdClick {
                 let point = convert(event.locationInWindow, from: nil)
                 let r = row(at: point)

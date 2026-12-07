@@ -66,7 +66,8 @@ enum FilterOperator: String, CaseIterable {
 /// Manages structure and content tab state for a selected table/view.
 @MainActor
 @Observable final class TableViewModel: RowDeleteConfirming {
-    var columns: [ColumnInfo] = []
+    private(set) var columnsRevision = UUID()
+    var columns: [ColumnInfo] = [] { didSet { columnsRevision = UUID() } }
     var contentResult: QueryResult?
     var isLoadingContent = false
     var currentPage = 0
@@ -83,7 +84,8 @@ enum FilterOperator: String, CaseIterable {
     var newRowValues: [String: String] = [:]
 
     // Per-table metadata populated alongside columns on object selection.
-    var indexes: [IndexInfo] = []
+    private(set) var indexesRevision = UUID()
+    var indexes: [IndexInfo] = [] { didSet { indexesRevision = UUID() } }
     var constraints: [ConstraintInfo] = []
     var triggers: [TriggerInfo] = []
     var partitions: [DBObject] = []
