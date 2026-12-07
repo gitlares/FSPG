@@ -6,6 +6,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/gitlares/FSPG</link>
     <description>Signed beta updates for FS Postgree on Apple Silicon.</description>
     <item>
+      <title>FS Postgree 0.1.0 Beta 2</title>
+      <description><![CDATA[<p>Adds the MCP relationship audit and menu, with clearer diagram connectors and relationship details in the inspector.</p>]]></description>
+      <pubDate>Mon, 07 Dec 2026 14:06:22 -0600</pubDate>
+      <sparkle:version>45</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.2/FSPG-0.1.0-beta.2-macos-arm64.zip" sparkle:edSignature="A0AE+puMlAsgYoviZ7Wo+8ZIT6+HLr79o6PHv6KtQwyxMogublrSpG9+xpFmpSwJjnTxLwhk1FCoy1aSN1JKCQ==" length="44725987" type="application/octet-stream"></enclosure>
+    </item>
+    <item>
       <title>FS Postgree 0.1.0 Beta 1</title>
       <description><![CDATA[<p>First public beta of FS Postgree. Includes schema comparison and migration previews, transactional CSV import and updates, and cross-server database cloning.</p>]]></description>
       <pubDate>Mon, 07 Dec 2026 13:11:24 -0600</pubDate>
@@ -16,6 +25,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: j9wYnn2czyUYyLfXoc1XZSNtqbZLb0QqXHlRcZUAMYSkSKiKKHFywiI2xTJjNtTdBfEQ2347HQKBc0RX/jROAg==
-length: 1406
+edSignature: O02n4C/8tnwzF082CrVzuYoGYsiwBUG9L+x8POJ23FKgXoStxj5UtExvuV3dteKZG3PBm7PT1QY9vXr88ZcKDw==
+length: 2182
 -->
