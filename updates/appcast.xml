@@ -6,6 +6,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/gitlares/FSPG</link>
     <description>Signed beta updates for FS Postgree on Apple Silicon.</description>
     <item>
+      <title>FS Postgree 0.1.0 Beta 4</title>
+      <description><![CDATA[<p>Select and copy multiple rows, copy PostgreSQL INSERT statements or column values, and use the Content menu to filter, duplicate or delete rows.</p>]]></description>
+      <pubDate>Tue, 08 Dec 2026 09:07:19 -0600</pubDate>
+      <sparkle:version>47</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.4/FSPG-0.1.0-beta.4-macos-arm64.zip" sparkle:edSignature="aIElZOz61W3tQn1i76znPZxrP0Dx9rs3DCB3woDDvDQ0UL8Y6wOuFbZclOkjdc4hToFlMRi/lnC7gETTC/SRCQ==" length="44796850" type="application/octet-stream"></enclosure>
+    </item>
+    <item>
       <title>FS Postgree 0.1.0 Beta 3</title>
       <description><![CDATA[<p>Inspect dependencies before changing a table, column, or key. Audit relationships faster and use the new relationship audit workflow in compatible MCP clients.</p>]]></description>
       <pubDate>Mon, 07 Dec 2026 15:28:00 -0600</pubDate>
@@ -34,6 +43,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: MCwOCoeq+F1k60ZWyPtf3eag2FIFob+7pd947kn65LSB/Z94uQ11QJIBpE7W+UeqhO1iGKlYg5YTtVT3qK6lBg==
-length: 3001
+edSignature: V9nAPAl+xg1zjxs2fcDPKCCD4MHB1oIzmyq/fubFR0Jz3YujOK4SJDJGWQtihT+jm3/2Orl7a5EoD+e8/8dgDQ==
+length: 3805
 -->
