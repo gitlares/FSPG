@@ -14,6 +14,7 @@ struct ResultExportButton: View {
 
     /// Base name pre-filled in the save panel (without extension).
     var defaultFileName: String = "result"
+    var label = "Export"
 
     private var isDisabled: Bool {
         guard let result else { return true }
@@ -26,7 +27,7 @@ struct ResultExportButton: View {
                 Button("Export as \(format.label)…") { export(format) }
             }
         } label: {
-            Label("Export", systemImage: "square.and.arrow.up")
+            Label(label, systemImage: "square.and.arrow.up")
         }
         .menuStyle(.borderlessButton)
         .fixedSize()

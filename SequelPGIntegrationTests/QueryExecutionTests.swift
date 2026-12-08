@@ -22,6 +22,82 @@ final class QueryExecutionTests: IntegrationTestCase {
         XCTAssertEqual(result.column("id").last ?? nil, "2000")
     }
 
+    func testFullQueryExportBypassesPreviewLimits() async throws {
+        let client = try await connect()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let count = try await client.exportQuery(
+            """
+            SELECT id, CASE id WHEN 2501 THEN repeat('é', 11000) ELSE 'México' END AS value,
+                '' AS empty, NULL::text AS missing
+            FROM generate_series(1, 2501) AS id ORDER BY id
+            """,
+            format: .csv, to: url, timeout: 30
+        )
+        XCTAssertEqual(count, 2501)
+        let csv = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(csv.hasPrefix("id,value,empty,missing\n1,México,\"\",\n"))
+        XCTAssertTrue(csv.hasSuffix("2501,\(String(repeating: "é", count: 11000)),\"\",\n"))
+
+        let jsonCount = try await client.exportQuery(
+            "SELECT n AS id, 'duplicate' AS id, NULL::text AS id_2 FROM generate_series(1, 2501) AS n ORDER BY n",
+            format: .json, to: url, timeout: 30
+        )
+        XCTAssertEqual(jsonCount, 2501)
+        let payload = try JSONSerialization.jsonObject(with: Data(contentsOf: url))
+        let rows = try XCTUnwrap(payload as? [[String: Any]])
+        XCTAssertEqual(rows.last?["id"] as? String, "2501")
+        XCTAssertEqual(rows.last?["id_3"] as? String, "duplicate")
+        XCTAssertTrue(rows.last?["id_2"] is NSNull)
+    }
+
+    func testQueryExportCancellationPreservesExistingFile() async throws {
+        let client = try await connect()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = Data("existing export".utf8)
+        try original.write(to: url)
+
+        let export = Task {
+            try await client.exportQuery(
+                "SELECT id, pg_sleep(0.01) FROM generate_series(1, 1000) AS id",
+                format: .csv, to: url, timeout: 0
+            )
+        }
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let cancelledAt = Date()
+        export.cancel()
+        do {
+            _ = try await export.value
+            XCTFail("A cancelled export must not publish its file")
+        } catch is CancellationError {
+            XCTAssertEqual(try Data(contentsOf: url), original)
+            XCTAssertLessThan(Date().timeIntervalSince(cancelledAt), 3)
+        }
+        let value = try await client.scalar("SELECT 1")
+        XCTAssertEqual(value, "1")
+    }
+
+    func testQueryExportRejectsWritesAndPreservesExistingFile() async throws {
+        let client = try await connect()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = Data("existing export".utf8)
+        try original.write(to: url)
+
+        let schema = try await makeScratchSchema(on: client)
+        try await client.exec("CREATE TABLE \(schema).people (name text)")
+        let error = await assertThrowsAsync {
+            try await client.exportQuery(
+                "WITH changed AS (UPDATE \(schema).people SET name = 'edited' RETURNING name) SELECT * FROM changed",
+                format: .csv, to: url, timeout: 30
+            )
+        }
+        XCTAssertTrue(message(of: error).contains("read-only transaction"))
+        XCTAssertEqual(try Data(contentsOf: url), original)
+    }
+
     func testEmptyResultHasNoRows() async throws {
         let client = try await connect()
         let result = try await client.exec("SELECT * FROM qa.people WHERE false")

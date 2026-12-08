@@ -158,6 +158,16 @@ struct QueryTabView: View {
         }
     }
 
+    private func exportQuery(_ format: ResultExportFormat) {
+        let sql = queryVM.queryText
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [format.contentType]
+        panel.canCreateDirectories = true
+        panel.nameFieldStringValue = "query-result.\(format.fileExtension)"
+        guard let url = FilePanels.chooseSaveURL(panel) else { return }
+        appVM.runQueryExportAction(sql, format: format, to: url)
+    }
+
     // MARK: - Results
 
     private var resultsArea: some View {
@@ -175,6 +185,17 @@ struct QueryTabView: View {
                 .fixedSize()
                 .accessibilityIdentifier(A11yID.Query.resultsTabs)
                 Spacer()
+                Menu {
+                    ForEach(ResultExportFormat.allCases) { format in
+                        Button("Run & Export All as \(format.label)…") { exportQuery(format) }
+                    }
+                } label: {
+                    Label("Run & Export All", systemImage: "square.and.arrow.up")
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .disabled(queryIsEmpty || queryVM.isExecuting)
+                .help("Run the current SQL as a single read-only statement and export every row")
             }
             .controlSize(.small)
             .padding(.horizontal, 10)
@@ -182,6 +203,12 @@ struct QueryTabView: View {
             .background(.bar)
 
             Divider()
+
+            if let message = queryVM.exportMessage {
+                InlineBanner(kind: .info, message: message) {
+                    queryVM.exportMessage = nil
+                }
+            }
 
             if let error = queryVM.errorMessage, queryVM.activeResultsTab != .messages {
                 InlineBanner(kind: .error, message: error) {
@@ -260,7 +287,7 @@ struct QueryTabView: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                ResultExportButton(result: result, defaultFileName: "query-result")
+                                ResultExportButton(result: result, defaultFileName: "query-result", label: "Export Preview")
                                 Text("\(Int(result.executionTime * 1000)) ms")
                                     .foregroundStyle(.secondary)
                                     .monospacedDigit()

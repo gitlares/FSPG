@@ -2,6 +2,12 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 2026-12-08 · Full SQL result export
+
+- Add **Run & Export All** to the SQL editor. Execute one read-only statement and stream every returned row to CSV or JSON, including long values.
+- Keep the editor preview capped at 2,000 rows. **Export Preview** saves the rows shown in the grid.
+- Cancel an export with **Stop**. The destination is replaced only after the export succeeds.
+
 ## 0.1.0-beta.4 · Build 47
 
 - Keep multiple rows selected in the native Content and Query grids. Use Shift-click for ranges and Command-click to toggle rows. Command-C and the context menu copy the selected rows.

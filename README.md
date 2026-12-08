@@ -161,6 +161,10 @@ Select a table and choose **File → Import CSV…**. Choose a UTF-8 file, set t
 
 **Use a single transaction** is on by default in both modes. An error rolls back all changes. Turn it off to save each row as it is processed. The operation stops at the first error and reports how many rows were saved.
 
+## Exporting SQL results
+
+The SQL editor's **Run** action previews up to 2,000 rows. **Export Preview** saves those rows in their current grid order. Use **Run & Export All** to execute a single read-only statement and stream its full result to CSV or JSON. The export uses the SQL currently in the editor, including its ordering and any explicit limit. Use **Stop** to cancel an export in progress.
+
 ## AI Assistants (MCP)
 
 FSPG can serve the connections you choose to AI assistants that support the [Model Context Protocol](https://modelcontextprotocol.io).

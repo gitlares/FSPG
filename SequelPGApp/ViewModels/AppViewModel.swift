@@ -797,6 +797,7 @@ struct CascadeDeleteBuilder {
         queryVM.plan = nil
         queryVM.activeResultsTab = .results
         queryVM.errorMessage = nil
+        queryVM.exportMessage = nil
         queryVM.invalidateSortCache()
     }
 
@@ -1119,6 +1120,33 @@ struct CascadeDeleteBuilder {
         queryTask = Task { await executeQuery(sql) }
     }
 
+    func runQueryExportAction(_ sql: String, format: ResultExportFormat, to url: URL) {
+        guard !queryVM.isExecuting else { return }
+        queryGeneration += 1
+        let generation = queryGeneration
+        queryVM.isExecuting = true
+        queryVM.errorMessage = nil
+        queryVM.exportMessage = nil
+
+        queryTask = Task {
+            defer {
+                if generation == queryGeneration { queryVM.isExecuting = false }
+            }
+            do {
+                let count = try await dbClient.exportQuery(sql, format: format, to: url, timeout: userQueryTimeout)
+                guard generation == queryGeneration else { return }
+                queryVM.exportMessage = "Exported \(count.formatted()) rows to \(url.lastPathComponent)."
+            } catch is CancellationError {
+                guard generation == queryGeneration else { return }
+                queryVM.exportMessage = "Export cancelled."
+            } catch {
+                guard generation == queryGeneration else { return }
+                queryVM.errorMessage = "Export failed: \(error.localizedDescription)"
+                queryVM.activeResultsTab = .results
+            }
+        }
+    }
+
     /// Explain/Analyze as a tracked, cancellable task, mirroring `runQueryAction`.
     func runExplainAction(_ sql: String, analyze: Bool) {
         queryTask?.cancel()
@@ -1139,6 +1167,7 @@ struct CascadeDeleteBuilder {
 
         queryVM.isExecuting = true
         queryVM.errorMessage = nil
+        queryVM.exportMessage = nil
         queryVM.result = nil
         queryVM.invalidateSortCache()
         queryVM.editableTableContext = nil

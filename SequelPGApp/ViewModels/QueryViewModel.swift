@@ -15,6 +15,7 @@ enum ResultsTabKind: Sendable, CaseIterable {
     var queryText = ""
     var isExecuting = false
     var errorMessage: String?
+    var exportMessage: String?
 
     /// Table context detected from the last executed query (for inline editing).
     var editableTableContext: (schema: String, table: String)?

@@ -134,6 +134,10 @@ actor MockDatabaseClient: PostgresClientProtocol {
 
     var lastReadOnlySQL: String?
 
+    func exportQuery(_: String, format _: ResultExportFormat, to _: URL, timeout _: TimeInterval) async throws -> Int {
+        0
+    }
+
     func runReadOnlyQuery(_ sql: String, maxRows: Int, timeout: TimeInterval) async throws -> QueryResult {
         lastReadOnlySQL = sql
         return try await runQuery(sql, maxRows: maxRows, timeout: timeout)

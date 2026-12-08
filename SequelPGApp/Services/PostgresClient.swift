@@ -40,6 +40,7 @@ protocol PostgresClientProtocol: Sendable {
     /// external tools (pg_dump/psql). `nil` when not connected.
     func currentEndpoint() async -> PGConnectionEndpoint?
     func runQuery(_ sql: String, maxRows: Int, timeout: TimeInterval) async throws -> QueryResult
+    func exportQuery(_ sql: String, format: ResultExportFormat, to url: URL, timeout: TimeInterval) async throws -> Int
     /// Runs exactly one statement inside a `READ ONLY` transaction that is
     /// always rolled back. Rejects scripts, transaction control, COPY and
     /// session commands (see `ReadOnlySQLGuard`). Used by the MCP server.
@@ -426,6 +427,44 @@ actor DatabaseClient: PostgresClientProtocol {
         }
     }
 
+    /// Executes a single read-only statement explicitly requested for export.
+    /// The async row sequence applies backpressure while the file is written.
+    func exportQuery(_ sql: String, format: ResultExportFormat, to url: URL, timeout: TimeInterval) async throws -> Int {
+        let statement = try ReadOnlySQLGuard.validate(sql)
+        guard let client else { throw AppError.notConnected }
+        do {
+            return try await Self.withReadOnlyConnection(client, timeout: timeout) { connection in
+                let pids = try await connection.query("SELECT pg_backend_pid()", logger: connection.logger)
+                var pid: Int32?
+                for try await row in pids { pid = try PostgresRandomAccessRow(row)[0].decode(Int32.self) }
+                let running = RunningStatement(pid: pid)
+
+                return try await withTaskCancellationHandler {
+                    defer { running.finish() }
+                    try Task.checkCancellation()
+                    let writer = try ResultExporter.Writer(format: format, to: url)
+                    let rows = try await connection.query(PostgresQuery(unsafeSQL: statement), logger: connection.logger)
+                    for try await row in rows {
+                        try Task.checkCancellation()
+                        let cells = PostgresRandomAccessRow(row)
+                        if writer.rowCount == 0 {
+                            writer.setColumns(cells.map(\.columnName))
+                        }
+                        try writer.append(cells.map(PostgresTypeDecoder.decodeExportCell))
+                    }
+                    try writer.finish()
+                    return writer.rowCount
+                } onCancel: {
+                    if let pid = running.pidIfRunning() { Self.cancelBackend(pid, using: client) }
+                }
+            }
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            if error is CocoaError { throw error }
+            throw mapQueryError(error, from: client)
+        }
+    }
+
     private static func runReadOnly(
         _ statement: String,
         maxRows: Int,
@@ -433,26 +472,34 @@ actor DatabaseClient: PostgresClientProtocol {
         start: CFAbsoluteTime,
         client: PostgresClient
     ) async throws -> QueryResult {
+        try await withReadOnlyConnection(client, timeout: timeout) { connection in
+            try await runQueryOnConnection(
+                [statement],
+                maxRows: maxRows,
+                timeout: 0,
+                truncateCells: true,
+                start: start,
+                connection: connection,
+                cancelBackend: { pid in cancelBackend(pid, using: client) }
+            )
+        }
+    }
+
+    private static func withReadOnlyConnection<Result: Sendable>(
+        _ client: PostgresClient,
+        timeout: TimeInterval,
+        operation: @Sendable (PostgresConnection) async throws -> Result
+    ) async throws -> Result {
         try await client.withConnection { connection in
             do {
                 try await connection.query("BEGIN READ ONLY", logger: connection.logger)
-                // Transaction-scoped, so it can't outlive this call on the
-                // pooled connection.
                 if timeout > 0 {
                     try await connection.query(
                         PostgresQuery(unsafeSQL: "SET LOCAL statement_timeout = \(Int(timeout * 1000))"),
                         logger: connection.logger
                     )
                 }
-                let result = try await runQueryOnConnection(
-                    [statement],
-                    maxRows: maxRows,
-                    timeout: 0,
-                    truncateCells: true,
-                    start: start,
-                    connection: connection,
-                    cancelBackend: { pid in cancelBackend(pid, using: client) }
-                )
+                let result = try await operation(connection)
                 await endReadOnlyTransaction(connection)
                 return result
             } catch {

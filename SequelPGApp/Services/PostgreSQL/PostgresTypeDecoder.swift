@@ -47,17 +47,27 @@ enum PostgresTypeDecoder {
     /// `formatBinary(buffer:type:)` so the binary wire bytes get a proper
     /// textual rendering instead of leaking through as garbled UTF-8.
     static func decodeCellValue(_ cell: PostgresCell, truncate shouldTruncate: Bool = true) -> CellValue {
-        guard let bytes = cell.bytes else { return .null }
+        guard cell.bytes != nil else { return .null }
+        guard let text = decodeText(cell) else { return .text("<binary>") }
+        return .text(shouldTruncate ? truncate(text) : text)
+    }
 
-        if cell.format == .binary {
-            var buf = bytes
-            if let s = formatBinary(buffer: &buf, type: cell.dataType) {
-                return .text(shouldTruncate ? truncate(s) : s)
-            }
+    /// Full exports must never write a display placeholder in place of data.
+    static func decodeExportCell(_ cell: PostgresCell) throws -> CellValue {
+        guard cell.bytes != nil else { return .null }
+        guard let text = decodeText(cell) else {
+            throw AppError.queryFailed("Cannot export column \(cell.columnName). Cast it to text in the SQL and try again.")
         }
+        return .text(text)
+    }
 
-        guard let v = try? cell.decode(String.self) else { return .text("<binary>") }
-        return .text(shouldTruncate ? truncate(v) : v)
+    private static func decodeText(_ cell: PostgresCell) -> String? {
+        if cell.format == .binary, var bytes = cell.bytes,
+           let text = formatBinary(buffer: &bytes, type: cell.dataType)
+        {
+            return text
+        }
+        return try? cell.decode(String.self)
     }
 
     private static func truncate(_ s: String) -> String {
