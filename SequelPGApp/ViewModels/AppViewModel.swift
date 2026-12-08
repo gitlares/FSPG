@@ -1293,11 +1293,13 @@ struct CascadeDeleteBuilder {
     /// into a SQL fragment. Shared by `applyContentFilters` and `previewFilterSQL`
     /// so both see the exact same validation rules.
     private func validFilterConditions() -> [String] {
-        let validFilters = tableVM.filters.filter { f in
-            if f.op == .isNull || f.op == .isNotNull { return true }
-            return !f.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        }
+        let validFilters = tableVM.filters.filter(\.hasOperand)
         return validFilters.compactMap { buildFilterCondition($0, columns: tableVM.columns) }
+    }
+
+    func filterContentByCell(column: String, value: CellValue, op: FilterOperator) {
+        tableVM.filters = [ContentFilter(column: column, op: op, value: value.isNull ? "" : value.displayString, usesExactValue: true)]
+        applyContentFilters()
     }
 
     func applyContentFilters() {
@@ -1383,7 +1385,7 @@ struct CascadeDeleteBuilder {
 
     private func buildFilterCondition(_ filter: ContentFilter, columns: [ColumnInfo]) -> String? {
         guard !filter.hasIncompleteOperands else { return nil }
-        let value = filter.value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = filter.usesExactValue ? filter.value : filter.value.trimmingCharacters(in: .whitespacesAndNewlines)
         let literal = quoteLiteral(.text(value))
         func condition(_ column: String, anyColumn: Bool) -> String {
             let name = quoteIdent(column)
@@ -1589,6 +1591,65 @@ struct CascadeDeleteBuilder {
 
     var canInsertContentRow: Bool {
         navigatorVM.selectedObject?.type == .table
+    }
+
+    var canDuplicateContentRow: Bool {
+        guard canInsertContentRow, tableVM.hasPrimaryKey else { return false }
+        return tableVM.columns.allSatisfy {
+            !$0.isPrimaryKey || $0.hasAutomaticID || $0.isGenerated || $0.columnDefault != nil
+        } && tableVM.columns.contains { !$0.isGenerated && !$0.hasAutomaticID && !$0.isPrimaryKey }
+    }
+
+    func duplicateContentRow(index: Int, revision: UUID) async {
+        guard canDuplicateContentRow, let table = navigatorVM.selectedObject,
+              let result = tableVM.contentResult, result.revision == revision,
+              result.rows.indices.contains(index),
+              let conditions = buildDeletePredicate(
+                  originalRow: result.rows[index], resultColumns: result.columns,
+                  pkColumnNames: tableVM.columns.filter(\.isPrimaryKey).map(\.name)
+              ) else { return }
+        let names = tableVM.columns.filter { !$0.isPrimaryKey && !$0.hasAutomaticID && !$0.isGenerated }
+            .map { quoteIdent($0.name) }.joined(separator: ", ")
+        let relation = "\(quoteIdent(table.schema)).\(quoteIdent(table.name))"
+        let sql = "INSERT INTO \(relation) (\(names)) SELECT \(names) FROM \(relation) WHERE \(conditions)"
+        await executeContentSelectionMutation(sql, revision: revision)
+    }
+
+    func deleteContentRows(_ indexes: IndexSet, revision: UUID) async {
+        guard canDeleteContentRow, let table = navigatorVM.selectedObject,
+              let result = tableVM.contentResult, result.revision == revision, !indexes.isEmpty,
+              indexes.allSatisfy({ result.rows.indices.contains($0) }) else { return }
+        if indexes.count == 1, let index = indexes.first {
+            await deleteContentRow(rowIndex: index)
+            return
+        }
+        let keys = tableVM.columns.filter(\.isPrimaryKey).map(\.name)
+        let predicates = indexes.compactMap {
+            buildDeletePredicate(originalRow: result.rows[$0], resultColumns: result.columns, pkColumnNames: keys)
+        }
+        guard predicates.count == indexes.count else {
+            errorMessage = "Cannot delete: primary key columns missing from result"
+            return
+        }
+        let relation = "\(quoteIdent(table.schema)).\(quoteIdent(table.name))"
+        let whereClause = predicates.map { "(\($0))" }.joined(separator: " OR ")
+        await executeContentSelectionMutation("DELETE FROM \(relation) WHERE \(whereClause)", revision: revision)
+    }
+
+    private func executeContentSelectionMutation(_ sql: String, revision: UUID) async {
+        switch await performRowMutation(sql: sql) {
+        case .success:
+            guard tableVM.contentResult?.revision == revision else { return }
+            clearSelectedRow()
+            cancelRowCountLoad()
+            tableVM.approximateRowCount = nil
+            if let activeTabId, let object = navigatorVM.selectedObject {
+                loadRowCountIfNeeded(for: activeTabId, object: object)
+            }
+            await loadContentPage()
+        case .error(let message), .foreignKeyViolation(let message):
+            errorMessage = message
+        }
     }
 
     /// Collects PK column name → original row value pairs. `nil` if any PK is
@@ -2126,23 +2187,25 @@ struct CascadeDeleteBuilder {
         resultColumns: [String],
         pkColumnNames: [String]
     ) -> String? {
-        var whereParts: [String] = []
-        for pkName in pkColumnNames {
-            guard let idx = resultColumns.firstIndex(of: pkName) else {
-                return nil
-            }
-            let val = originalRow[idx]
-            if val.isNull {
-                whereParts.append("\(quoteIdent(pkName)) IS NULL")
-            } else {
-                whereParts.append("\(quoteIdent(pkName)) = \(quoteLiteral(val))")
-            }
+        guard let predicate = buildDeletePredicate(
+            originalRow: originalRow, resultColumns: resultColumns, pkColumnNames: pkColumnNames
+        ) else { return nil }
+        return "DELETE FROM \(quoteIdent(schema)).\(quoteIdent(table)) WHERE \(predicate)"
+    }
+
+    private func buildDeletePredicate(
+        originalRow: [CellValue], resultColumns: [String], pkColumnNames: [String]
+    ) -> String? {
+        guard !pkColumnNames.isEmpty else { return nil }
+        var conditions: [String] = []
+        for name in pkColumnNames {
+            guard let index = resultColumns.firstIndex(of: name), originalRow.indices.contains(index),
+                  originalRow[index].isCompleteForSQL else { return nil }
+            let value = originalRow[index]
+            let field = quoteIdent(name)
+            conditions.append(value.isNull ? "\(field) IS NULL" : "\(field) = \(quoteLiteral(value))")
         }
-
-        guard !whereParts.isEmpty else { return nil }
-
-        let whereClause = whereParts.joined(separator: " AND ")
-        return "DELETE FROM \(quoteIdent(schema)).\(quoteIdent(table)) WHERE \(whereClause)"
+        return conditions.joined(separator: " AND ")
     }
 
     private func buildUpdateSQL(

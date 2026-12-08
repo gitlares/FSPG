@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import SequelPG
 
@@ -198,6 +199,93 @@ final class InsertDeleteTests: AppViewModelTestCase {
     // MARK: - deleteContentRow(rowIndex:) - SQL Generation
     // Since buildDeleteSQL is private, we verify the SQL by finding the DELETE statement
     // among all recorded SQL calls (deleteContentRow also runs loadContentPage afterward).
+
+    func testNativeGridKeepsMultipleRowsForCopyAndTheContextMenu() async throws {
+        var copied = IndexSet()
+        var menuRows = IndexSet()
+        let revision = UUID()
+        func harness(refresh: Bool) -> GridSelectionHarness {
+            GridSelectionHarness(revision: revision, refresh: refresh, copy: { copied = $0 }, menu: { menuRows = $0 })
+        }
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 160),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: harness(refresh: false))
+        window.contentView = host
+        defer { window.orderOut(nil) }
+        host.layoutSubtreeIfNeeded()
+        await Task.yield()
+
+        func grid(in view: NSView) -> DataGridView.FocusableTableView? {
+            if let table = view as? DataGridView.FocusableTableView { return table }
+            return view.subviews.lazy.compactMap { grid(in: $0) }.first
+        }
+
+        let table = try XCTUnwrap(grid(in: host))
+        let selection = IndexSet([0, 2])
+        table.selectRowIndexes(selection, byExtendingSelection: false)
+        host.rootView = harness(refresh: true)
+        host.layoutSubtreeIfNeeded()
+        await Task.yield()
+
+        XCTAssertEqual(table.selectedRowIndexes, selection)
+        table.copy(nil)
+        XCTAssertEqual(copied, selection)
+        let menu = try XCTUnwrap(table.menu)
+        menu.delegate?.menuNeedsUpdate?(menu)
+        XCTAssertEqual(menuRows, selection)
+        XCTAssertEqual(menu.items.first?.title, "Copy selection")
+    }
+
+    func testSelectedRowsDeleteUsesOneStatementAndRejectsStaleSelection() async throws {
+        await makeConnectedVM()
+        setupContentState()
+        let revision = try XCTUnwrap(vm.tableVM.contentResult?.revision)
+        let selected = IndexSet([0, 1])
+
+        await vm.deleteContentRows(selected, revision: UUID())
+        let before = await mockDB.getAllRunQuerySQLs()
+        XCTAssertFalse(before.contains { $0.hasPrefix("DELETE ") })
+
+        await vm.deleteContentRows(selected, revision: revision)
+        let deletes = await mockDB.getAllRunQuerySQLs().filter { $0.hasPrefix("DELETE ") }
+        XCTAssertEqual(deletes, [#"DELETE FROM "public"."users" WHERE ("id" = E'1') OR ("id" = E'2')"#])
+    }
+
+    func testDuplicateContentRowLetsPostgresAssignTheKeyAndCopiesOriginalDataOnServer() async throws {
+        await makeConnectedVM()
+        setupContentState()
+        XCTAssertTrue(vm.canDuplicateContentRow)
+        let revision = try XCTUnwrap(vm.tableVM.contentResult?.revision)
+
+        await vm.duplicateContentRow(index: 0, revision: revision)
+        let inserts = await mockDB.getAllRunQuerySQLs().filter { $0.hasPrefix("INSERT ") }
+        XCTAssertEqual(inserts, [#"INSERT INTO "public"."users" ("name") SELECT "name" FROM "public"."users" WHERE "id" = E'1'"#])
+    }
+
+    func testGridClipboardCopiesHeadersAndPreservesTabsAndQuotedCells() {
+        let rows: [[CellValue]] = [[.text("x\ty"), .text("O'\"Neil")], [.null, .text("second")]]
+        XCTAssertEqual(GridClipboard.tabSeparated(rows, header: ["a", "b"]), "a\tb\n\"x\ty\"\t\"O'\"\"Neil\"\n\tsecond")
+    }
+
+    func testGridClipboardBuildsAnInsertForIdentityColumnsAndOmitsComputedColumns() throws {
+        let table = DBObject(schema: "public", name: "entries", type: .table)
+        let columns = [
+            ColumnInfo(name: "id", ordinalPosition: 1, dataType: "bigint", isNullable: false, columnDefault: nil,
+                       characterMaximumLength: nil, isIdentity: true, identityGeneration: "ALWAYS"),
+            makeColumn(name: "note", position: 2),
+            ColumnInfo(name: "derived", ordinalPosition: 3, dataType: "text", isNullable: true, columnDefault: nil,
+                       characterMaximumLength: nil, isGenerated: true),
+        ]
+        let rows: [[CellValue]] = [[.text("23"), .text("O'Brien"), .text("generated")], [.text("24"), .null, .null]]
+        let names = columns.map(\.name)
+        let regular = try XCTUnwrap(GridClipboard.prepareInsert(rows: rows, columnNames: names, metadata: columns, table: table))
+        XCTAssertEqual(regular(), #"INSERT INTO "public"."entries" ("id", "note") OVERRIDING SYSTEM VALUE VALUES"# + "\n(E'23', E'O''Brien'),\n(E'24', NULL);")
+        let noIDs = try XCTUnwrap(GridClipboard.prepareInsert(rows: rows, columnNames: names, metadata: columns, table: table, omitAutomaticKeys: true))
+        XCTAssertEqual(noIDs(), #"INSERT INTO "public"."entries" ("note") VALUES"# + "\n(E'O''Brien'),\n(NULL);")
+        XCTAssertNil(GridClipboard.prepareInsert(rows: [[.text("23"), .text("<binary>"), .null]],
+                                             columnNames: names, metadata: columns, table: table))
+    }
 
     func testDeleteContentRowGeneratesCorrectSQL() async {
         await makeConnectedVM()
@@ -990,5 +1078,32 @@ final class InsertDeleteTests: AppViewModelTestCase {
 extension MockDatabaseClient {
     func setStubbedApproximateRowCount(_ value: Int64) {
         stubbedApproximateRowCount = value
+    }
+}
+
+
+private struct GridSelectionHarness: View {
+    let revision: UUID
+    let refresh: Bool
+    let copy: (IndexSet) -> Void
+    let menu: (IndexSet) -> Void
+    @State private var activeRow: Int?
+
+    var body: some View {
+        DataGridView(
+            rowCount: 4, resultRevision: revision,
+            columns: [.init(id: 0, title: "ID", rawName: "id", minWidth: 80)],
+            selectedRowIndex: $activeRow, sortAscending: true,
+            onSelectionChanged: { _ in }, onColumnHeaderClicked: { _ in },
+            onDoubleClick: { _, _ in }, onDeleteSelected: {}, contextMenuItems: { _ in [] },
+            cellContent: { _, _ in nil },
+            selectionMenuItems: { _, _, rows in
+                menu(rows)
+                return [.init(title: "Copy selection", isDestructive: false) {}]
+            },
+            onCopyRows: { rows in
+                if refresh { copy(rows) }
+            }
+        )
     }
 }

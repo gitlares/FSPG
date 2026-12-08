@@ -1437,7 +1437,7 @@ actor DatabaseClient: PostgresClientProtocol {
                    coalesce(cols.is_nullable::text, CASE WHEN a.attnotnull OR typ.typnotnull THEN 'NO' ELSE 'YES' END) AS is_nullable,
                    cols.column_default, cols.character_maximum_length,
                    coalesce(cols.udt_name::text, typ.typname::text) AS udt_name,
-                   cols.numeric_precision, cols.numeric_scale, cols.is_identity, cols.identity_generation
+                   cols.numeric_precision, cols.numeric_scale, cols.is_identity, cols.identity_generation, cols.is_generated
             FROM pg_catalog.pg_class rel
             JOIN pg_catalog.pg_namespace ns ON ns.oid = rel.relnamespace
             JOIN pg_catalog.pg_attribute a ON a.attrelid = rel.oid
@@ -1472,7 +1472,7 @@ actor DatabaseClient: PostgresClientProtocol {
             SELECT cols.table_name::text AS table_name, cols.column_name, cols.ordinal_position,
                    cols.data_type, cols.is_nullable, cols.column_default,
                    cols.character_maximum_length, cols.udt_name, cols.numeric_precision,
-                   cols.numeric_scale, cols.is_identity, cols.identity_generation,
+                   cols.numeric_scale, cols.is_identity, cols.identity_generation, cols.is_generated,
                    EXISTS (
                        SELECT 1
                        FROM pg_constraint pk
@@ -1508,6 +1508,7 @@ actor DatabaseClient: PostgresClientProtocol {
         let numericScale = try? randomRow["numeric_scale"].decode(Int?.self)
         let isIdentityStr = try? randomRow["is_identity"].decode(String?.self)
         let identityGeneration = try? randomRow["identity_generation"].decode(String?.self)
+        let generated = try? randomRow["is_generated"].decode(String?.self)
 
         return ColumnInfo(
             name: name,
@@ -1522,7 +1523,8 @@ actor DatabaseClient: PostgresClientProtocol {
             numericScale: numericScale ?? nil,
             isIdentity: (isIdentityStr ?? nil) == "YES",
             identityGeneration: identityGeneration ?? nil,
-            formattedDataType: formattedType
+            formattedDataType: formattedType,
+            isGenerated: (generated ?? nil) == "ALWAYS"
         )
     }
 

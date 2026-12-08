@@ -2,6 +2,12 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
 
+## 0.1.0-beta.4 · Build 47
+
+- Keep multiple rows selected in the native Content and Query grids. Use Shift-click for ranges and Command-click to toggle rows. Command-C and the context menu copy the selected rows.
+- Copy rows with column names, copy the clicked column as text or SQL literals, and copy PostgreSQL INSERT statements with an option to omit sequence or identity values.
+- In Content, add or duplicate rows, filter by the clicked value, and delete selected rows with confirmation. A multi-row delete runs as one PostgreSQL statement. Use the foreign-key arrow or the context menu to follow a reference.
+
 ## 0.1.0-beta.3 · Build 46
 
 ### MCP

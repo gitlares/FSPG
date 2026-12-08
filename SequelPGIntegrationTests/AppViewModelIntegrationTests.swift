@@ -193,6 +193,49 @@ final class AppViewModelIntegrationTests: IntegrationTestCase {
     }
 
     @MainActor
+    func testContentSelectionSupportsGeneratedColumnsAndAtomicDelete() async throws {
+        let db = try await admin()
+        let schema = try await makeScratchSchema(on: db)
+        let table = "\(quoteIdent(schema)).notes"
+        try await db.exec("""
+            CREATE TABLE \(table) (
+                id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+                note text,
+                derived text GENERATED ALWAYS AS (upper(note)) STORED
+            )
+            """)
+        try await db.exec("INSERT INTO \(table) (note) VALUES ('one'), ('two')")
+        try await db.exec("CREATE TABLE \(quoteIdent(schema)).refs (note_id int REFERENCES \(table)(id))")
+        try await db.exec("INSERT INTO \(quoteIdent(schema)).refs VALUES (2)")
+
+        let vm = try await connectedAppVM()
+        try await openTable(vm, schema: schema, name: "notes")
+        let result = try XCTUnwrap(vm.tableVM.contentResult)
+        XCTAssertEqual(vm.tableVM.columns.first { $0.name == "derived" }?.isGenerated, true)
+        let source = try XCTUnwrap(result.rows.firstIndex { $0.first == .text("1") })
+        let sql = try XCTUnwrap(GridClipboard.prepareInsert(
+            rows: [result.rows[source]], columnNames: result.columns, metadata: vm.tableVM.columns,
+            table: DBObject(schema: schema, name: "notes", type: .table), omitAutomaticKeys: true
+        ))
+        try await db.exec(sql())
+        await vm.duplicateContentRow(index: source, revision: result.revision)
+        XCTAssertNil(vm.errorMessage)
+        let duplicated = try await db.scalar("SELECT count(*) FROM \(table) WHERE note = 'one' AND derived = 'ONE'")
+        XCTAssertEqual(duplicated, "3")
+
+        let current = try XCTUnwrap(vm.tableVM.contentResult)
+        let indexes = IndexSet(current.rows.indices.filter { idx in
+            [.text("1"), .text("2")].contains(current.rows[idx][0])
+        })
+        XCTAssertEqual(indexes.count, 2)
+        await vm.deleteContentRows(indexes, revision: current.revision)
+        XCTAssertNotNil(vm.errorMessage)
+        XCTAssertNil(vm.cascadeDeleteContext)
+        let remaining = try await db.scalar("SELECT count(*) FROM \(table) WHERE id IN (1,2)")
+        XCTAssertEqual(remaining, "2")
+    }
+
+    @MainActor
     func testInvalidCellValueReportsServerError() async throws {
         let db = try await admin()
         let schema = try await makeScratchSchema(on: db)

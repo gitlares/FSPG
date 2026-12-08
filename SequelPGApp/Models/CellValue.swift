@@ -14,6 +14,12 @@ enum CellValue: Sendable, Equatable {
         }
     }
 
+    /// Values rendered as grid previews cannot be copied into executable SQL.
+    var isCompleteForSQL: Bool {
+        guard case let .text(text) = self else { return true }
+        return text != "<binary>" && !(text.utf8.count > 10_000 && text.last == "…")
+    }
+
     var isNull: Bool {
         switch self {
         case .null: return true

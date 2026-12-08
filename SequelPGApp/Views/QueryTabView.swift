@@ -441,6 +441,44 @@ private enum FieldEditorKindResolved {
     }
 }
 
+enum GridClipboard {
+    static func tabSeparated(_ rows: [[CellValue]], header: [String] = []) -> String {
+        func field(_ value: String) -> String {
+            if value.contains(where: { $0 == "\t" || $0 == "\"" || $0.isNewline }) {
+                return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            }
+            return value
+        }
+        let records = rows.map { $0.map { field($0.isNull ? "" : $0.displayString) }.joined(separator: "\t") }
+        return ((header.isEmpty ? [] : [header.map(field).joined(separator: "\t")]) + records).joined(separator: "\n")
+    }
+
+    static func prepareInsert(
+        rows: [[CellValue]], columnNames: [String], metadata: [ColumnInfo], table: DBObject,
+        omitAutomaticKeys: Bool = false
+    ) -> (() -> String)? {
+        let byName = Dictionary(uniqueKeysWithValues: metadata.map { ($0.name, $0) })
+        let mapped = columnNames.compactMap { byName[$0] }
+        guard !rows.isEmpty, mapped.count == columnNames.count,
+              rows.allSatisfy({ $0.count == mapped.count }) else { return nil }
+
+        let included = mapped.indices.filter { !mapped[$0].isGenerated && (!omitAutomaticKeys || !mapped[$0].hasAutomaticID) }
+        let relation = "\(quoteIdent(table.schema)).\(quoteIdent(table.name))"
+        guard !included.isEmpty else {
+            return { rows.map { _ in "INSERT INTO \(relation) DEFAULT VALUES;" }.joined(separator: "\n") }
+        }
+        guard rows.allSatisfy({ row in included.allSatisfy { row[$0].isCompleteForSQL } }) else { return nil }
+        let names = included.map { quoteIdent(mapped[$0].name) }.joined(separator: ", ")
+        let override = included.contains { mapped[$0].identityGeneration == "ALWAYS" } ? " OVERRIDING SYSTEM VALUE" : ""
+        return {
+            let values = rows.map { row in
+                "(" + included.map { quoteLiteral(row[$0]) }.joined(separator: ", ") + ")"
+            }.joined(separator: ",\n")
+            return "INSERT INTO \(relation) (\(names))\(override) VALUES\n\(values);"
+        }
+    }
+}
+
 /// Native macOS table-based grid for displaying query results with dynamic columns.
 struct ResultsGridView: View {
     let result: QueryResult
@@ -452,6 +490,16 @@ struct ResultsGridView: View {
     var sortAscending: Bool
     var onColumnHeaderTapped: ((String) -> Void)?
     var onDeleteRow: ((Int) -> Void)?
+    var contentActions: ContentActions?
+
+    struct ContentActions {
+        let table: DBObject?
+        let addRow: (() -> Void)?
+        let duplicateRow: ((Int) -> Void)?
+        let deleteRows: ((IndexSet) -> Void)?
+        let filter: (String, CellValue, FilterOperator) -> Void
+        let selectionChanged: (IndexSet) -> Void
+    }
     /// Resolves a column name to the FK constraint it participates in, if any.
     /// Drives the inline arrow affordance, the "Jump to <table>" context-menu
     /// item, and Cmd-click navigation. Pass nil to disable FK navigation
@@ -484,9 +532,11 @@ struct ResultsGridView: View {
         selectedRowIndex: Binding<Int?> = .constant(nil),
         foreignKeyForColumn: ((String) -> ConstraintInfo?)? = nil,
         onFKJump: ((Int, Int) -> Void)? = nil,
-        gridIdentifier: String? = nil
+        gridIdentifier: String? = nil,
+        contentActions: ContentActions? = nil
     ) {
         self.gridIdentifier = gridIdentifier
+        self.contentActions = contentActions
         self.result = result
         self.columns = columns
         self.isEditable = isEditable
@@ -551,13 +601,22 @@ struct ResultsGridView: View {
                     onDeleteRow(idx)
                 }
             },
-            contextMenuItems: { rowIdx in
-                buildContextMenuItems(rowIdx: rowIdx)
-            },
+            contextMenuItems: { _ in [] },
             cellContent: cellContent,
-            onCmdClick: { rowIdx, colIdx in
+            onCmdClick: contentActions == nil ? { rowIdx, colIdx in
                 handleCmdClick(row: rowIdx, col: colIdx)
-            }
+            } : nil,
+            selectionMenuItems: buildContextMenuItems,
+            onCopyRows: { copyRows($0, withHeader: false) },
+            onDeleteRows: { rows in
+                if let delete = contentActions?.deleteRows {
+                    delete(rows)
+                } else if rows.count == 1, let row = rows.first {
+                    onDeleteRow?(row)
+                }
+            },
+            onForeignKeyIconClick: { row, column in handleCmdClick(row: row, col: column) },
+            onSelectionSetChanged: contentActions?.selectionChanged
         )
         // Single sheet hosting the rich field editor. Lifted out of the cell
         // view so we don't pay the per-cell popover allocation that froze
@@ -590,40 +649,96 @@ struct ResultsGridView: View {
         return true
     }
 
-    /// Builds the row's context menu: copy, FK jumps, edit, delete.
-    private func buildContextMenuItems(rowIdx: Int) -> [DataGridView.MenuItem] {
-        var items: [DataGridView.MenuItem] = []
-        guard rowIdx < result.rows.count else { return items }
+    private func buildContextMenuItems(row: Int, column: Int?, selection: IndexSet) -> [DataGridView.MenuItem] {
+        guard result.rows.indices.contains(row), !selection.isEmpty else { return [] }
+        let selectedRows = selection.map { result.rows[$0] }
+        var items: [DataGridView.MenuItem] = [
+            .init(title: "Copy", isDestructive: false) { copyRows(selection, withHeader: false) },
+            .init(title: "Copy with Column Names", isDestructive: false) { copyRows(selection, withHeader: true) },
+        ]
 
-        items.append(DataGridView.MenuItem(title: "Copy Row as Tab-Separated", isDestructive: false) {
-            let line = result.rows[rowIdx].map { $0.isNull ? "" : $0.displayString }.joined(separator: "\t")
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(line, forType: .string)
-        })
-
-        if let onFKJump {
-            // The DataGridView coordinator passes a row index but not a column
-            // — its menuNeedsUpdate uses tv.clickedRow only. So we walk the
-            // row's cells and offer a Jump item for each FK column that has a
-            // non-null value.
-            for colIdx in 0 ..< min(result.columns.count, result.rows[rowIdx].count) {
-                let colName = result.columns[colIdx]
-                guard let fk = foreignKeyForColumn?(colName) else { continue }
-                let cell = result.rows[rowIdx][colIdx]
-                guard !cell.isNull, let refTable = fk.referencedTable else { continue }
-                let captured = colIdx
-                items.append(DataGridView.MenuItem(
-                    title: "Jump to \(refTable) via \(colName)",
-                    isDestructive: false
-                ) { onFKJump(rowIdx, captured) })
-            }
+        if let table = contentActions?.table,
+           let insert = GridClipboard.prepareInsert(rows: selectedRows, columnNames: result.columns, metadata: columns, table: table)
+        {
+            items.append(.init(title: "Copy as SQL INSERT", isDestructive: false) { copyToPasteboard(insert()) })
         }
-        if let onDeleteRow {
-            items.append(DataGridView.MenuItem(title: "Delete Row…", isDestructive: true) {
-                onDeleteRow(rowIdx)
+        if let table = contentActions?.table, columns.contains(where: \.hasAutomaticID),
+           let withoutIDs = GridClipboard.prepareInsert(
+               rows: selectedRows, columnNames: result.columns, metadata: columns, table: table, omitAutomaticKeys: true
+           ) {
+            items.append(.init(title: "Copy as SQL INSERT Without Generated IDs", isDestructive: false) {
+                copyToPasteboard(withoutIDs())
             })
         }
+
+        var filters: [DataGridView.MenuItem] = []
+        if let column, result.columns.indices.contains(column),
+           selectedRows.allSatisfy({ $0.indices.contains(column) }) {
+            let name = result.columns[column]
+            let values = selectedRows.map { $0[column] }
+            items.append(.init(title: "Copy \(name) Values", isDestructive: false) {
+                copyToPasteboard(GridClipboard.tabSeparated(values.map { [$0] }))
+            })
+            if values.allSatisfy(\.isCompleteForSQL) {
+                items.append(.init(title: "Copy \(name) Values as SQL", isDestructive: false) {
+                    copyToPasteboard(values.map(quoteLiteral).joined(separator: ", "))
+                })
+            }
+            if let filter = contentActions?.filter,
+               let value = result.rows[row].indices.contains(column) ? result.rows[row][column] : nil,
+               value.isCompleteForSQL {
+                if value.isNull {
+                    filters = [
+                        .init(title: "Is NULL", isDestructive: false) { filter(name, value, .isNull) },
+                        .init(title: "Is Not NULL", isDestructive: false) { filter(name, value, .isNotNull) },
+                    ]
+                } else {
+                    filters = [
+                        .init(title: "Equals", isDestructive: false) { filter(name, value, .equals) },
+                        .init(title: "Does Not Equal", isDestructive: false) { filter(name, value, .notEquals) },
+                    ]
+                }
+            }
+        }
+
+        var actions: [DataGridView.MenuItem] = []
+        if let add = contentActions?.addRow {
+            actions.append(.init(title: "Add Row…", isDestructive: false, action: add))
+        }
+        if selection.count == 1, let duplicate = contentActions?.duplicateRow {
+            actions.append(.init(title: "Duplicate Row…", isDestructive: false) { duplicate(row) })
+        }
+        if let delete = contentActions?.deleteRows {
+            let title = selection.count == 1 ? "Delete Row…" : "Delete \(selection.count) Rows…"
+            actions.append(.init(title: title, isDestructive: true) { delete(selection) })
+        } else if selection.count == 1, let onDeleteRow {
+            actions.append(.init(title: "Delete Row…", isDestructive: true) { onDeleteRow(row) })
+        }
+        if !actions.isEmpty { items += [.separator] + actions }
+
+        if selection.count == 1, let onFKJump {
+            let jumps: [DataGridView.MenuItem] = result.columns.indices.compactMap { col in
+                let name = result.columns[col]
+                guard result.rows[row].indices.contains(col), !result.rows[row][col].isNull,
+                      let target = foreignKeyForColumn?(name)?.referencedTable else { return nil }
+                return .init(title: "Jump to \(target) via \(name)", isDestructive: false) { onFKJump(row, col) }
+            }
+            if !jumps.isEmpty { items += [.separator] + jumps }
+        }
+        if !filters.isEmpty {
+            items += [.separator, .init(title: "Filter by Selected Value", submenu: filters)]
+        }
         return items
+    }
+
+    private func copyRows(_ selection: IndexSet, withHeader: Bool) {
+        let rows = selection.map { result.rows[$0] }
+        copyToPasteboard(GridClipboard.tabSeparated(rows, header: withHeader ? result.columns : []))
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
     }
 
     private func handleCellDoubleClick(row: Int, col: Int) {
@@ -764,7 +879,24 @@ struct DataGridView: NSViewRepresentable {
     struct MenuItem {
         let title: String
         let isDestructive: Bool
-        let action: () -> Void
+        let action: (() -> Void)?
+        let submenu: [MenuItem]
+
+        init(title: String, isDestructive: Bool, action: @escaping () -> Void) {
+            self.title = title
+            self.isDestructive = isDestructive
+            self.action = action
+            submenu = []
+        }
+
+        init(title: String, submenu: [MenuItem]) {
+            self.title = title
+            self.submenu = submenu
+            isDestructive = false
+            action = nil
+        }
+
+        static let separator = MenuItem(title: "", submenu: [])
     }
 
     /// Set on the NSTableView so UI tests can find the grid.
@@ -788,6 +920,11 @@ struct DataGridView: NSViewRepresentable {
     /// Cmd-click handler. Returns true to consume the event (suppressing the
     /// default multi-select toggle), false to fall through to normal handling.
     var onCmdClick: ((Int, Int) -> Bool)? = nil
+    var selectionMenuItems: ((Int, Int?, IndexSet) -> [MenuItem])? = nil
+    var onCopyRows: ((IndexSet) -> Void)? = nil
+    var onDeleteRows: ((IndexSet) -> Void)? = nil
+    var onForeignKeyIconClick: ((Int, Int) -> Bool)? = nil
+    var onSelectionSetChanged: ((IndexSet) -> Void)? = nil
 
     struct InlineEdit {
         let value: String
@@ -909,7 +1046,8 @@ struct DataGridView: NSViewRepresentable {
         // the resulting tableViewSelectionDidChange callback so we don't write
         // back into the SwiftUI binding during a view update.
         let desiredSelection = selectedRowIndex.flatMap { ($0 >= 0 && $0 < rowCount) ? IndexSet(integer: $0) : nil } ?? IndexSet()
-        if tableView.selectedRowIndexes != desiredSelection {
+        let activeRow = tableView.selectedRow >= 0 ? tableView.selectedRow : nil
+        if activeRow != desiredSelection.first || (dataChanged && tableView.selectedRowIndexes != desiredSelection) {
             coordinator.isSyncingFromSwiftUI = true
             tableView.selectRowIndexes(desiredSelection, byExtendingSelection: false)
             coordinator.isSyncingFromSwiftUI = false
@@ -1014,6 +1152,7 @@ struct DataGridView: NSViewRepresentable {
             // For multi-selection, expose the most recently clicked row to
             // the single-Int? binding. Multi-row context-menu / delete picks
             // up the full set via NSTableView.selectedRowIndexes directly.
+            parent.onSelectionSetChanged?(tv.selectedRowIndexes)
             let newIdx: Int? = tv.selectedRow >= 0 ? tv.selectedRow : nil
             if parent.selectedRowIndex != newIdx {
                 endEdit()
@@ -1108,13 +1247,28 @@ struct DataGridView: NSViewRepresentable {
         func menuNeedsUpdate(_ menu: NSMenu) {
             menu.removeAllItems()
             guard let tv = tableView else { return }
-            // Right-click semantics: the row under the cursor is the operand
-            // even if it isn't selected. Mirror Finder-style behavior.
-            let targetRow = tv.clickedRow >= 0 ? tv.clickedRow : tv.selectedRow
-            guard targetRow >= 0 else { return }
+            let row = tv.clickedRow >= 0 ? tv.clickedRow : tv.selectedRow
+            if let selectionMenuItems = parent.selectionMenuItems {
+                guard row >= 0, row < parent.rowCount else { return }
+                let selected = tv.selectedRowIndexes.contains(row) ? tv.selectedRowIndexes : IndexSet(integer: row)
+                let selection = selected.intersection(IndexSet(integersIn: 0 ..< parent.rowCount))
+                let col = tv.tableColumns.indices.contains(tv.clickedColumn)
+                    ? Int(tv.tableColumns[tv.clickedColumn].identifier.rawValue) : nil
+                for item in selectionMenuItems(row, col, selection) { menu.addItem(makeMenuItem(item)) }
+            } else if row >= 0 {
+                for item in parent.contextMenuItems(row) { menu.addItem(makeMenuItem(item)) }
+            }
+        }
 
-            for item in parent.contextMenuItems(targetRow) {
-                let menuItem = NSMenuItem(title: item.title, action: #selector(menuItemClicked(_:)), keyEquivalent: "")
+        private func makeMenuItem(_ item: MenuItem) -> NSMenuItem {
+            if item.title.isEmpty { return .separator() }
+            let menuItem = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+            if !item.submenu.isEmpty {
+                let submenu = NSMenu(title: item.title)
+                for child in item.submenu { submenu.addItem(makeMenuItem(child)) }
+                menuItem.submenu = submenu
+            } else {
+                menuItem.action = #selector(menuItemClicked(_:))
                 menuItem.target = self
                 menuItem.representedObject = item.action
                 if item.isDestructive {
@@ -1122,8 +1276,8 @@ struct DataGridView: NSViewRepresentable {
                         string: item.title, attributes: [.foregroundColor: NSColor.systemRed]
                     )
                 }
-                menu.addItem(menuItem)
             }
+            return menuItem
         }
 
         @objc private func menuItemClicked(_ sender: NSMenuItem) {
@@ -1202,7 +1356,7 @@ struct DataGridView: NSViewRepresentable {
             indicator.isHidden = kind != .boolean
             if !indicator.isHidden { indicator.contentTintColor = isTrue ? .systemGreen : .tertiaryLabelColor }
             foreignKey.isHidden = content?.foreignTable == nil
-            toolTip = (content?.foreignTable).map { "Foreign key → \($0). Cmd-click or right-click to follow." }
+            toolTip = (content?.foreignTable).map { "Foreign key → \($0). Click the arrow or use the context menu." }
             needsLayout = true
         }
 
@@ -1227,6 +1381,10 @@ struct DataGridView: NSViewRepresentable {
             }
             label.frame = NSRect(x: leading, y: bounds.midY - Self.labelHeight / 2,
                                  width: max(0, trailing - leading), height: Self.labelHeight)
+        }
+
+        func hitForeignKeyIcon(_ point: NSPoint) -> Bool {
+            !foreignKey.isHidden && foreignKey.frame.insetBy(dx: -4, dy: -4).contains(point)
         }
 
         // Labels are display-only; let NSTableView handle selection and edits.
@@ -1276,6 +1434,16 @@ struct DataGridView: NSViewRepresentable {
                 let point = convert(event.locationInWindow, from: nil)
                 if coordinator.beginInlineEdit(in: self, row: row(at: point), column: column(at: point)) { return }
             }
+            if event.clickCount == 1, event.modifierFlags.intersection([.command, .shift]).isEmpty,
+               let coordinator = delegate as? Coordinator, let jump = coordinator.parent.onForeignKeyIconClick {
+                let point = convert(event.locationInWindow, from: nil)
+                let row = row(at: point)
+                let column = column(at: point)
+                if row >= 0, tableColumns.indices.contains(column),
+                   let col = Int(tableColumns[column].identifier.rawValue),
+                   let cell = view(atColumn: column, row: row, makeIfNecessary: false) as? GridCellView,
+                   cell.hitForeignKeyIcon(cell.convert(event.locationInWindow, from: nil)), jump(row, col) { return }
+            }
             if event.modifierFlags.contains(.command), let onCmdClick {
                 let point = convert(event.locationInWindow, from: nil)
                 let r = row(at: point)
@@ -1290,13 +1458,23 @@ struct DataGridView: NSViewRepresentable {
             super.mouseDown(with: event)
         }
 
+        @objc func copy(_ sender: Any?) {
+            guard let coordinator = delegate as? Coordinator, let copy = coordinator.parent.onCopyRows else { return }
+            let rows = selectedRowIndexes.intersection(IndexSet(integersIn: 0 ..< numberOfRows))
+            if !rows.isEmpty { copy(rows) }
+        }
+
         // Forward delete / backspace to the bound delete callback when a
         // row is selected, matching SwiftUI Table's onDeleteCommand behavior.
         override func keyDown(with event: NSEvent) {
             let chars = event.charactersIgnoringModifiers ?? ""
             if chars == "\u{7F}" || chars == "\u{8}", selectedRow >= 0 {
                 if let coord = delegate as? Coordinator {
-                    coord.parent.onDeleteSelected()
+                    if let delete = coord.parent.onDeleteRows {
+                        delete(selectedRowIndexes)
+                    } else {
+                        coord.parent.onDeleteSelected()
+                    }
                     return
                 }
             }

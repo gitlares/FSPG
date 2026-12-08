@@ -16,6 +16,12 @@ struct ContentFilter: Identifiable {
     var value: String = ""
 
     var upperValue: String = ""
+    var usesExactValue = false
+
+    var hasOperand: Bool {
+        op == .isNull || op == .isNotNull || usesExactValue
+            || !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var hasIncompleteOperands: Bool {
         if op == .between {
@@ -32,6 +38,7 @@ struct ContentFilter: Identifiable {
         op = .contains
         value = ""
         upperValue = ""
+        usesExactValue = false
     }
 }
 
@@ -65,7 +72,7 @@ enum FilterOperator: String, CaseIterable {
 
 /// Manages structure and content tab state for a selected table/view.
 @MainActor
-@Observable final class TableViewModel: RowDeleteConfirming {
+@Observable final class TableViewModel {
     private(set) var columnsRevision = UUID()
     var columns: [ColumnInfo] = [] { didSet { columnsRevision = UUID() } }
     var contentResult: QueryResult?
@@ -79,7 +86,6 @@ enum FilterOperator: String, CaseIterable {
     var selectedRowData: [(column: String, value: CellValue)]?
     var sortColumn: String?
     var sortAscending: Bool = true
-    var deleteConfirmationRowIndex: Int?
     var isInsertingRow = false
     var newRowValues: [String: String] = [:]
 
@@ -144,7 +150,6 @@ enum FilterOperator: String, CaseIterable {
         selectedRowData = defaults.selectedRowData
         sortColumn = defaults.sortColumn
         sortAscending = defaults.sortAscending
-        deleteConfirmationRowIndex = defaults.deleteConfirmationRowIndex
         isInsertingRow = defaults.isInsertingRow
         newRowValues = defaults.newRowValues
         filters = [ContentFilter()]
@@ -170,7 +175,6 @@ enum FilterOperator: String, CaseIterable {
         let selectedRowData: [(column: String, value: CellValue)]? = nil
         let sortColumn: String? = nil
         let sortAscending = true
-        let deleteConfirmationRowIndex: Int? = nil
         let isInsertingRow = false
         let newRowValues: [String: String] = [:]
         let activeFilterSQL: String? = nil

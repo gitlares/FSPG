@@ -10,6 +10,20 @@ struct ContentTabView: View {
 
     @State private var showSQLPreview = false
 
+    @State private var selection: (revision: UUID, rows: IndexSet)?
+    @State private var pendingMutation: PendingMutation?
+
+    private struct PendingMutation {
+        let revision: UUID
+        let rows: IndexSet
+        var duplicate = false
+
+        var title: String {
+            if duplicate { return "Duplicate Row?" }
+            return rows.count == 1 ? "Delete Row?" : "Delete \(rows.count) Rows?"
+        }
+    }
+
     @FocusState private var focusedFilter: UUID?
 
     var body: some View {
@@ -37,9 +51,6 @@ struct ContentTabView: View {
                         onColumnHeaderTapped: { column in
                             appVM.toggleContentSort(column: column)
                         },
-                        onDeleteRow: appVM.canDeleteContentRow ? { rowIdx in
-                            tableVM.deleteConfirmationRowIndex = rowIdx
-                        } : nil,
                         selectedRowIndex: $tableVM.selectedRowIndex,
                         foreignKeyForColumn: { columnName in
                             tableVM.foreignKey(forColumn: columnName)
@@ -50,7 +61,8 @@ struct ContentTabView: View {
                             guard let fk = tableVM.foreignKey(forColumn: colName) else { return }
                             Task { await appVM.navigateForeignKey(fromRow: result.rows[rowIdx], fk: fk) }
                         },
-                        gridIdentifier: A11yID.Content.grid
+                        gridIdentifier: A11yID.Content.grid,
+                        contentActions: contentActions(for: result)
                     )
                 } else if let obj = navigatorVM.selectedObject, !obj.type.hasQueryableContent {
                     ContentUnavailableView {
@@ -104,23 +116,32 @@ struct ContentTabView: View {
                 .environment(tableVM)
         }
         .alert(
-            "Delete Row?",
-            isPresented: Binding<Bool>(
-                get: { tableVM.deleteConfirmationRowIndex != nil },
-                set: { if !$0 { tableVM.deleteConfirmationRowIndex = nil } }
-            )
-        ) {
-            Button("Cancel", role: .cancel) {
-                tableVM.deleteConfirmationRowIndex = nil
-            }
-            Button("Delete", role: .destructive) {
-                if let idx = tableVM.deleteConfirmationRowIndex {
-                    tableVM.deleteConfirmationRowIndex = nil
-                    Task { await appVM.deleteContentRow(rowIndex: idx) }
+            pendingMutation?.title ?? "",
+            isPresented: Binding(
+                get: { pendingMutation != nil },
+                set: { if !$0 { pendingMutation = nil } }
+            ),
+            presenting: pendingMutation
+        ) { mutation in
+            Button("Cancel", role: .cancel) { pendingMutation = nil }
+            if mutation.duplicate {
+                Button("Duplicate") {
+                    guard let row = mutation.rows.first else { return }
+                    pendingMutation = nil
+                    Task { await appVM.duplicateContentRow(index: row, revision: mutation.revision) }
+                }
+            } else {
+                Button("Delete", role: .destructive) {
+                    pendingMutation = nil
+                    Task { await appVM.deleteContentRows(mutation.rows, revision: mutation.revision) }
                 }
             }
-        } message: {
-            Text("This row will be permanently deleted from the database.")
+        } message: { mutation in
+            if mutation.duplicate {
+                Text("FSPG will copy the row and let PostgreSQL generate its new key.")
+            } else {
+                Text("The selected rows will be permanently deleted from the database.")
+            }
         }
         .alert(
             "Foreign Key Conflict",
@@ -152,6 +173,26 @@ struct ContentTabView: View {
         }
     }
 
+    private func contentActions(for result: QueryResult) -> ResultsGridView.ContentActions {
+        let isAvailable = !tableVM.isLoadingContent && !tableVM.isInsertingRow && !appVM.isLoadingStructure
+        let canInsert = isAvailable && appVM.canInsertContentRow
+        return ResultsGridView.ContentActions(
+            table: appVM.canInsertContentRow && isAvailable ? navigatorVM.selectedObject : nil,
+            addRow: canInsert ? { appVM.startInsertRow() } : nil,
+            duplicateRow: canInsert && appVM.canDuplicateContentRow ? { row in
+                pendingMutation = PendingMutation(revision: result.revision, rows: IndexSet(integer: row), duplicate: true)
+            } : nil,
+            deleteRows: isAvailable && appVM.canDeleteContentRow ? { rows in
+                pendingMutation = PendingMutation(revision: result.revision, rows: rows)
+            } : nil,
+            filter: { column, value, op in
+                guard tableVM.contentResult?.revision == result.revision else { return }
+                appVM.filterContentByCell(column: column, value: value, op: op)
+            },
+            selectionChanged: { rows in selection = (result.revision, rows) }
+        )
+    }
+
     // MARK: - Filter Bar
 
     private var filterBar: some View {
@@ -159,9 +200,7 @@ struct ContentTabView: View {
         // Materialize the column-name list once per filter-bar render rather
         // than rebuilding it inside every filter row's Picker.
         let columnNames = tableVM.columns.map(\.name)
-        let hasUsableFilter = tableVM.filters.contains {
-            $0.op == .isNull || $0.op == .isNotNull || !$0.value.trimmingCharacters(in: .whitespaces).isEmpty
-        }
+        let hasUsableFilter = tableVM.filters.contains(where: \.hasOperand)
         let incomplete = tableVM.filters.contains(where: \.hasIncompleteOperands)
         return VStack(spacing: 6) {
             ForEach($tableVM.filters) { $filter in
@@ -231,7 +270,13 @@ struct ContentTabView: View {
             if filter.wrappedValue.op.needsValue {
                 let op = filter.wrappedValue.op
                 let prompt = (op == .inList || op == .notInOrNull) ? "Values, separated by commas" : (op == .between ? "From" : "Value")
-                TextField(prompt, text: filter.value)
+                TextField(prompt, text: Binding(
+                    get: { filter.wrappedValue.value },
+                    set: { value in
+                        filter.wrappedValue.value = value
+                        filter.wrappedValue.usesExactValue = false
+                    }
+                ))
                     .textFieldStyle(.roundedBorder)
                     .focused($focusedFilter, equals: filter.wrappedValue.id)
                     .onSubmit {
@@ -286,15 +331,17 @@ struct ContentTabView: View {
             .accessibilityIdentifier(A11yID.Content.insertRow)
 
             Button {
-                if let idx = tableVM.selectedRowIndex {
-                    tableVM.deleteConfirmationRowIndex = idx
-                }
+                guard let result = tableVM.contentResult, let row = tableVM.selectedRowIndex else { return }
+                let selected = selection.flatMap {
+                    $0.revision == result.revision && $0.rows.contains(row) ? $0.rows : nil
+                } ?? IndexSet(integer: row)
+                pendingMutation = PendingMutation(revision: result.revision, rows: selected)
             } label: {
                 Image(systemName: "minus")
             }
-            .disabled(tableVM.selectedRowIndex == nil || !appVM.canDeleteContentRow || tableVM.isInsertingRow)
+            .disabled(tableVM.selectedRowIndex == nil || !appVM.canDeleteContentRow || tableVM.isInsertingRow || tableVM.isLoadingContent)
             .help(appVM.canDeleteContentRow
-                ? "Delete the selected row"
+                ? "Delete the selected rows"
                 : "Rows can only be deleted from tables with a primary key")
             .accessibilityLabel("Delete row")
             .accessibilityIdentifier(A11yID.Content.deleteRow)

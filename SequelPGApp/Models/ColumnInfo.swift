@@ -16,6 +16,11 @@ struct ColumnInfo: Identifiable, Sendable, Equatable {
     let numericScale: Int?
     let isIdentity: Bool
     let identityGeneration: String?
+    let isGenerated: Bool
+
+    var hasAutomaticID: Bool {
+        isIdentity || (columnDefault?.hasPrefix("nextval(") == true)
+    }
 
     /// Show the content of a plain string literal with a redundant type cast.
     /// Keep the catalog expression for editing and for defaults that need evaluation.
@@ -51,7 +56,8 @@ struct ColumnInfo: Identifiable, Sendable, Equatable {
         numericScale: Int? = nil,
         isIdentity: Bool = false,
         identityGeneration: String? = nil,
-        formattedDataType: String? = nil
+        formattedDataType: String? = nil,
+        isGenerated: Bool = false
     ) {
         self.id = "\(ordinalPosition)_\(name)"
         self.name = name
@@ -67,6 +73,7 @@ struct ColumnInfo: Identifiable, Sendable, Equatable {
         self.numericScale = numericScale
         self.isIdentity = isIdentity
         self.identityGeneration = identityGeneration
+        self.isGenerated = isGenerated
     }
 }
 
