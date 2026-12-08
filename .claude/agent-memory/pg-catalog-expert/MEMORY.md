@@ -1,1 +1,0 @@
-# pg-catalog-expert memory

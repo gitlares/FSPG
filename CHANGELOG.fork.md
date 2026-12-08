@@ -1,6 +1,6 @@
 # FS Postgree Changelog
 
-Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](CHANGELOG.md).
+Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
 ## 2026-12-08 · Full SQL result export
 

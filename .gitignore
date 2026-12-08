@@ -37,6 +37,7 @@ Pods/
 *.ipa
 *.dSYM.zip
 *.dSYM
+*.profraw
 
 # Secrets
 .env

@@ -45,7 +45,7 @@ We maintain FSPG for our team’s daily PostgreSQL work on macOS. The [source co
 
 Bug reports and focused pull requests are welcome. Use the [fork's issue tracker](https://github.com/gitlares/FSPG/issues) for reproduction steps or to discuss a larger change. For performance changes, include the workload and before-and-after measurements. See the [contribution guide](CONTRIBUTING.md) for the build, test and pull request workflow.
 
-See the [fork changelog](CHANGELOG.fork.md) for our changes and the [upstream changelog](CHANGELOG.md) for the inherited release history.
+See the [fork changelog](CHANGELOG.fork.md) for our changes and the [upstream changelog](docs/upstream-changelog.md) for the inherited release history.
 
 ## Requirements
 
