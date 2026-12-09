@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-476918"></a>
 </p>
 
-<p><a href="https://gitlares.github.io/FSPG/">Website</a> · <a href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.4">Download Beta 4</a> · <a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
+<p><a href="https://gitlares.github.io/FSPG/">Website</a> · <a href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.5">Download Beta 5</a> · <a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
 
 </div>
 
@@ -25,13 +25,13 @@ FSPG is a free, open-source PostgreSQL client for Apple Silicon Macs and an inde
 | **[Import a CSV](#importing-csv)** to insert or update rows. Use a transaction to roll back on error. | **[Clone a database](#cloning-a-database)** into a new destination and watch the copy progress. |
 | **[Audit relationships](#ai-assistants-mcp)** for missing or duplicate key candidates. Verify candidates with bounded row counts. | **[Inspect dependencies](#ai-assistants-mcp)** on a table, column or key before changing it. |
 
-## Install or update Beta 4
+## Install or update Beta 5
 
-**New install.** Download and unzip [Beta 4](https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.4), then move FSPG.app to Applications. It requires Apple Silicon and macOS 14.4 or later. The app is signed ad hoc and has no Apple notarization, so macOS may require an extra approval on first launch. See [Apple’s installation guidance](https://support.apple.com/en-us/102445).
+**New install.** Download and unzip [Beta 5](https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.5), then move FSPG.app to Applications. It requires Apple Silicon and macOS 14.4 or later. The app is signed ad hoc and has no Apple notarization, so macOS may require an extra approval on first launch. See [Apple’s installation guidance](https://support.apple.com/en-us/102445).
 
 **Already on a beta.** Choose **Check for Updates…** from the FSPG app menu. Sparkle verifies the signed update. Automatic checks can be turned off in Settings.
 
-Beta 4 (build 47) fixes multi-row selection and adds clipboard, row and filter actions to the data grid. See the [fork changelog](CHANGELOG.fork.md#010-beta4--build-47).
+Beta 5 (build 48) adds disk-space charts to the inspector and full SQL result export to CSV and JSON. See the [fork changelog](CHANGELOG.fork.md#010-beta5--build-48).
 
 ## Why this fork exists
 
