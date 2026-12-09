@@ -41,6 +41,7 @@ struct ContentTabView: View {
                         columns: tableVM.columns,
                         isEditable: tableVM.hasPrimaryKey,
                         onRowSelected: { rowIdx in
+                            appVM.navigatorVM.inspectedContainer = nil
                             appVM.selectRow(index: rowIdx, columns: result.columns, values: result.rows[rowIdx])
                         },
                         onCellEdited: { row, col, text in

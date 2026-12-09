@@ -2,11 +2,23 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
-## 2026-12-08 · Full SQL result export
+## 0.1.0-beta.5 · Build 48
+
+### Storage inspector
+
+- Show disk size when selecting a database, schema, table, or materialized view in the sidebar. Table totals include indexes, TOAST and attached partitions. Schema totals count storage in that schema once.
+- Show a donut chart with sizes and percentages in the inspector. Compare schemas at the database level, objects at the schema level, and table data, indexes, and TOAST at the table level.
+- Fetch sizes in the background. Use the disclosure arrows to expand the database and schema while inspecting their sizes.
+
+### SQL exports
 
 - Add **Run & Export All** to the SQL editor. Execute one read-only statement and stream every returned row to CSV or JSON, including long values.
 - Keep the editor preview capped at 2,000 rows. **Export Preview** saves the rows shown in the grid.
 - Cancel an export with **Stop**. The destination is replaced only after the export succeeds.
+
+### Repository
+
+- Remove inherited assistant configuration, an outdated ownership file, and a generated coverage profile. Preserve the upstream release history in [docs/upstream-changelog.md](docs/upstream-changelog.md).
 
 ## 0.1.0-beta.4 · Build 47
 

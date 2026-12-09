@@ -46,3 +46,21 @@ struct DBObject: Identifiable, Sendable, Equatable, Hashable {
         self.type = type
     }
 }
+
+/// The bytes reported by PostgreSQL and the parts shown in the inspector.
+struct StorageBreakdown: Sendable {
+    struct Slice: Identifiable, Sendable {
+        enum Kind: Hashable, Sendable {
+            case named(String)
+            case other
+            case system
+        }
+
+        var id: Kind { kind }
+        let kind: Kind
+        let bytes: Int64
+    }
+
+    let totalBytes: Int64
+    let slices: [Slice]
+}

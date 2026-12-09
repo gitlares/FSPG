@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 /// Trailing inspector: facts about the selected object and, when a row is
@@ -15,7 +16,13 @@ struct InspectorView: View {
 
     var body: some View {
         Group {
-            if appVM.selectedTab == .diagram, let relationship = appVM.erdVM.selectedRelationship {
+            if let container = appVM.navigatorVM.inspectedContainer {
+                ScrollView {
+                    containerSummary(container)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(12)
+                }
+            } else if appVM.selectedTab == .diagram, let relationship = appVM.erdVM.selectedRelationship {
                 RelationshipInspector(relationship: relationship)
             } else if tableVM.selectedObjectName == nil, tableVM.selectedRowData == nil {
                 ContentUnavailableView {
@@ -111,7 +118,55 @@ struct InspectorView: View {
                     Text(appVM.isLoadingStructure && tableVM.columns.isEmpty ? "—" : tableVM.selectedObjectColumnCount.formatted())
                 }
             }
+            if appVM.showInspector, tableVM.selectedRowData == nil,
+               let object = appVM.navigatorVM.selectedObject, object.name == name,
+               object.type == .table || object.type == .materializedView {
+                storageSummary(.object(database: appVM.navigatorVM.connectedDatabase, object: object))
+            }
         }
+    }
+
+    @ViewBuilder
+    private func containerSummary(_ selection: NavigatorSelection) -> some View {
+        switch selection {
+        case let .database(name):
+            containerSummary("Database", name: name, selection: selection)
+        case let .schema(database, name):
+            containerSummary("Schema", name: name, database: database, selection: selection)
+        case .object:
+            EmptyView()
+        }
+    }
+
+    private func containerSummary(
+        _ title: LocalizedStringKey, name: String, database: String? = nil, selection: NavigatorSelection
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                GridRow {
+                    Text("Name")
+                    Text(name)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                }
+                if let database {
+                    GridRow {
+                        Text("Database")
+                        Text(database).textSelection(.enabled)
+                    }
+                }
+            }
+            if appVM.showInspector { storageSummary(selection) }
+        }
+    }
+
+    private func storageSummary(_ selection: NavigatorSelection) -> some View {
+        InspectorStorageView(selection: selection)
+            .id(selection)
+            .padding(.top, 12)
     }
 
     private func rowHeader(index: Int) -> some View {
@@ -334,6 +389,121 @@ struct InspectorView: View {
 }
 
 /// Identifiable wrapper so a column name can drive `.sheet(item:)`.
+private struct InspectorStorageView: View {
+    @Environment(AppViewModel.self) private var appVM
+    @State private var breakdown: StorageBreakdown?
+    @State private var isLoading = true
+
+    let selection: NavigatorSelection
+
+    private static let colors: [Color] = [.accentColor, .blue, .purple, .orange, .teal]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Disk size")
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Loading disk size")
+                } else if let breakdown {
+                    Text(breakdown.totalBytes.formatted(.byteCount(style: .binary)))
+                        .monospacedDigit()
+                        .textSelection(.enabled)
+                        .help("\(breakdown.totalBytes.formatted()) bytes on disk")
+                } else {
+                    Text("Unavailable").foregroundStyle(.secondary)
+                }
+            }
+
+            if let breakdown, !breakdown.slices.isEmpty {
+                chart(breakdown.slices)
+            }
+        }
+        .task {
+            // Skip intermediate selections when moving quickly through the sidebar.
+            do {
+                try await Task.sleep(for: .milliseconds(120))
+                let storage = try await appVM.inspectorStorageBreakdown(for: selection)
+                try Task.checkCancellation()
+                breakdown = storage
+                isLoading = false
+            } catch {
+                if !Task.isCancelled { isLoading = false }
+            }
+        }
+    }
+
+    private func chart(_ slices: [StorageBreakdown.Slice]) -> some View {
+        let total = slices.reduce(0.0) { $0 + Double($1.bytes) }
+        return VStack(spacing: 12) {
+            Chart {
+                ForEach(Array(slices.enumerated()), id: \.element.id) { index, slice in
+                    SectorMark(
+                        angle: .value("Bytes", slice.bytes),
+                        innerRadius: .ratio(0.64)
+                    )
+                    .foregroundStyle(color(for: slice, at: index))
+                }
+            }
+            .chartLegend(.hidden)
+            .frame(width: 132, height: 132)
+            .frame(maxWidth: .infinity)
+            .accessibilityHidden(true)
+
+            VStack(spacing: 7) {
+                ForEach(Array(slices.enumerated()), id: \.element.id) { index, slice in
+                    let name = title(for: slice)
+                    let size = slice.bytes.formatted(.byteCount(style: .binary))
+                    let share = Double(slice.bytes) / total
+                    let percent = share < 0.001
+                        ? String(localized: "<0.1%")
+                        : share.formatted(.percent.precision(.fractionLength(0 ... 1)))
+                    HStack(spacing: 7) {
+                        Circle()
+                            .fill(color(for: slice, at: index))
+                            .frame(width: 8, height: 8)
+                            .accessibilityHidden(true)
+                        Text(name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 3)
+                        Text(size).monospacedDigit()
+                        Text(percent)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .frame(minWidth: 41, alignment: .trailing)
+                    }
+                    .font(.callout)
+                    .help("\(name) · \(slice.bytes.formatted()) bytes · \(percent)")
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+    }
+
+    private func title(for slice: StorageBreakdown.Slice) -> String {
+        switch slice.kind {
+        case let .named(name): return name
+        case .other:
+            if case .database = selection { return String(localized: "Other schemas") }
+            return String(localized: "Other objects")
+        case .system: return String(localized: "System & other")
+        }
+    }
+
+    private func color(for slice: StorageBreakdown.Slice, at index: Int) -> Color {
+        switch slice.kind {
+        case .named: return Self.colors[index]
+        case .other: return .secondary.opacity(0.65)
+        case .system: return .secondary.opacity(0.34)
+        }
+    }
+}
+
 private struct EditingColumn: Identifiable {
     let name: String
     var id: String { name }

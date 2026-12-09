@@ -540,6 +540,19 @@ struct CascadeDeleteBuilder {
         }
     }
 
+    func inspectorStorageBreakdown(for selection: NavigatorSelection) async throws -> StorageBreakdown? {
+        let database: String
+        switch selection {
+        case let .database(name):
+            database = name
+        case let .schema(name, _), let .object(name, _):
+            database = name
+        }
+        return try await withCatalogClient(for: database) { client in
+            try await client.storageBreakdown(for: selection)
+        }
+    }
+
     func loadDatabaseSchemas(_ dbName: String) async {
         guard !isSwitchingDatabase, let profileID = connectedProfile?.id,
               navigatorVM.loadingDatabases.insert(dbName).inserted else { return }
@@ -573,6 +586,7 @@ struct CascadeDeleteBuilder {
     }
 
     func selectObject(_ object: DBObject) async {
+        navigatorVM.inspectedContainer = nil
         // Sync-update the model so the List's selection binding returns the
         // new object on its very next read. Without this, the binding's
         // `get` returns the old selection during the brief gap between the
@@ -601,6 +615,7 @@ struct CascadeDeleteBuilder {
     /// Used by both `selectObject` for first-time opens and
     /// `navigateForeignKey` for FK jumps that need to land filtered.
     func openInNewTab(object: DBObject, filters: [ContentFilter]? = nil) async {
+        navigatorVM.inspectedContainer = nil
         // An in-flight load belongs to the outgoing tab; let it die rather
         // than write the old tab's rows into the one we're about to open.
         invalidateContentLoads()
@@ -638,6 +653,7 @@ struct CascadeDeleteBuilder {
 
     /// Restores the tab's cached state and resumes its count if needed.
     func activateTab(_ id: UUID) {
+        navigatorVM.inspectedContainer = nil
         guard activeTabId != id else { return }
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
         invalidateContentLoads()

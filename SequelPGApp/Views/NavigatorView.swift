@@ -7,11 +7,6 @@ struct NavigatorView: View {
     @Environment(AppViewModel.self) var appVM
     @Environment(NavigatorViewModel.self) var navigatorVM
 
-    private struct Selection: Hashable {
-        let database: String
-        let object: DBObject
-    }
-
     @State private var expandedAdvancedSchemas: Set<String> = []
     @State private var showCreateTable = false
     @State private var createTableSchema = ""
@@ -219,17 +214,25 @@ struct NavigatorView: View {
     // MARK: - Tree List
 
     private var treeList: some View {
-        List(selection: Binding<Selection?>(
+        List(selection: Binding<NavigatorSelection?>(
             get: {
-                navigatorVM.selectedObject.map { Selection(database: navigatorVM.connectedDatabase, object: $0) }
+                navigatorVM.inspectedContainer
+                    ?? navigatorVM.selectedObject.map { .object(database: navigatorVM.connectedDatabase, object: $0) }
             },
             set: { selection in
                 guard let selection, !appVM.isSwitchingDatabase else { return }
-                if selection.database == navigatorVM.connectedDatabase {
-                    guard selection.object != navigatorVM.selectedObject else { return }
-                    navigatorVM.selectedObject = selection.object
+                switch selection {
+                case .database, .schema:
+                    navigatorVM.inspectedContainer = selection
+                case let .object(database, object):
+                    let wasInspectingContainer = navigatorVM.inspectedContainer != nil
+                    navigatorVM.inspectedContainer = nil
+                    if database == navigatorVM.connectedDatabase {
+                        guard wasInspectingContainer || object != navigatorVM.selectedObject else { return }
+                        navigatorVM.selectedObject = object
+                    }
+                    Task { await appVM.selectNavigatorObject(object, inDatabase: database) }
                 }
-                Task { await appVM.selectNavigatorObject(selection.object, inDatabase: selection.database) }
             }
         )) {
             ForEach(navigatorVM.databases, id: \.self) { db in
@@ -247,7 +250,7 @@ struct NavigatorView: View {
         let isConnected = db == navigatorVM.connectedDatabase
         let schemas = navigatorVM.schemas(for: db)
         let binding = dbExpansionBinding(db)
-        disclosureRow(binding, depth: 0) {
+        disclosureRow(binding, depth: 0, selectable: true) {
             Label {
                 Text(db)
                     .fontWeight(isConnected ? .semibold : .regular)
@@ -257,9 +260,10 @@ struct NavigatorView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
+                navigatorVM.inspectedContainer = .database(db)
                 if !isConnected { Task { await appVM.switchDatabase(db) } }
             }
-            .help(isConnected ? "Connected database" : "Double-click to switch to this database")
+            .help(isConnected ? "Click to inspect this database" : "Click to inspect, or double-click to switch databases")
             .contextMenu {
                 if !isConnected {
                     Button("Switch to \(db)") {
@@ -270,6 +274,7 @@ struct NavigatorView: View {
                     .disabled(!isConnected)
             }
         }
+        .tag(NavigatorSelection.database(db))
         if binding.wrappedValue {
             if schemas.isEmpty, !navigatorVM.hasSchemasLoaded(for: db) {
                 HStack(spacing: 6) {
@@ -308,7 +313,7 @@ struct NavigatorView: View {
     @ViewBuilder
     private func schemaNode(db: String, schema: String) -> some View {
         let binding = schemaExpansionBinding(db, schema)
-        disclosureRow(binding, depth: 1) {
+        disclosureRow(binding, depth: 1, selectable: true) {
             Label(schema, systemImage: "folder")
                 .accessibilityIdentifier(A11yID.Navigator.schema(schema))
                 .contentShape(Rectangle())
@@ -345,6 +350,7 @@ struct NavigatorView: View {
                     }
                 }
         }
+        .tag(NavigatorSelection.schema(database: db, name: schema))
         if binding.wrappedValue {
             // Core categories always visible
             ForEach(navigatorVM.coreCategories, id: \.self) { category in
@@ -433,7 +439,7 @@ struct NavigatorView: View {
                         .help(obj.name)
                         .accessibilityIdentifier(A11yID.Navigator.object(schema: obj.schema, name: obj.name))
                         .padding(.leading, CGFloat(depth + 2) * 12)
-                        .tag(Selection(database: db, object: obj))
+                        .tag(NavigatorSelection.object(database: db, object: obj))
                         .contextMenu {
                             if db != navigatorVM.connectedDatabase {
                                 Button("Open in \(db)") {
@@ -477,7 +483,7 @@ struct NavigatorView: View {
     /// Keep sidebar rows flat so SwiftUI never diffs a recursively expanding
     /// outline when the database catalogs finish loading or filtering changes.
     private func disclosureRow<Label: View>(
-        _ expanded: Binding<Bool>, depth: Int, @ViewBuilder label: () -> Label
+        _ expanded: Binding<Bool>, depth: Int, selectable: Bool = false, @ViewBuilder label: () -> Label
     ) -> some View {
         HStack(spacing: 6) {
             Button {
@@ -490,10 +496,14 @@ struct NavigatorView: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(expanded.wrappedValue ? "Collapse" : "Expand")
-            label()
+            let rowLabel = label()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
-                .onTapGesture { expanded.wrappedValue.toggle() }
+            if selectable {
+                rowLabel
+            } else {
+                rowLabel.onTapGesture { expanded.wrappedValue.toggle() }
+            }
         }
         .padding(.leading, CGFloat(depth) * 12)
     }

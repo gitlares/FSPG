@@ -7,6 +7,55 @@ import XCTest
 final class IntrospectionTests: IntegrationTestCase {
     private func names(_ objects: [DBObject]) -> Set<String> { Set(objects.map(\.name)) }
 
+    func testStorageSizesCountPartitionsAndIndexesOnce() async throws {
+        let client = try await connect()
+        let schema = try await makeScratchSchema(on: client)
+        let other = try await makeScratchSchema(on: client)
+        let database = TestCluster.database
+        let emptySize = try await client.storageBreakdown(for: .schema(database: database, name: schema))
+        XCTAssertEqual(emptySize?.totalBytes, 0)
+        XCTAssertEqual(emptySize?.slices.count, 0)
+
+        try await client.exec("CREATE TABLE \(schema).items (id integer PRIMARY KEY, payload text) PARTITION BY RANGE (id)")
+        try await client.exec("CREATE TABLE \(schema).local_items PARTITION OF \(schema).items FOR VALUES FROM (0) TO (10)")
+        try await client.exec("CREATE TABLE \(other).remote_items PARTITION OF \(schema).items FOR VALUES FROM (10) TO (20)")
+        try await client.exec("INSERT INTO \(schema).items VALUES (1, 'local'), (11, 'remote')")
+        try await client.exec("""
+            UPDATE \(schema).items SET payload = (
+                SELECT string_agg(md5(g::text), '') FROM generate_series(1, 3000) AS g
+            ) WHERE id = 1
+            """)
+        try await client.exec("CREATE VIEW \(schema).item_view AS SELECT * FROM \(schema).items")
+
+        let local = try await client.storageBreakdown(for: .object(database: database,
+            object: DBObject(schema: schema, name: "local_items", type: .table)))
+        let remote = try await client.storageBreakdown(for: .object(database: database,
+            object: DBObject(schema: other, name: "remote_items", type: .table)))
+        let parent = try await client.storageBreakdown(for: .object(database: database,
+            object: DBObject(schema: schema, name: "items", type: .table)))
+        let schemaSize = try await client.storageBreakdown(for: .schema(database: database, name: schema))
+        let quotedSize = try await client.scalar("SELECT pg_total_relation_size('\(schema).local_items')")
+        let expectedLocal = try XCTUnwrap(quotedSize.flatMap(Int64.init))
+        XCTAssertGreaterThan(expectedLocal, 0)
+        XCTAssertEqual(local?.totalBytes, expectedLocal)
+        XCTAssertEqual(parent?.totalBytes, expectedLocal + (try XCTUnwrap(remote)).totalBytes)
+        XCTAssertEqual(schemaSize?.totalBytes, expectedLocal)
+        XCTAssertEqual(schemaSize?.slices.first?.kind, .named("local_items"))
+        let slices = try XCTUnwrap(parent?.slices)
+        XCTAssertEqual(slices.reduce(Int64(0)) { $0 + $1.bytes }, parent?.totalBytes)
+        XCTAssertGreaterThan(try XCTUnwrap(slices.first { $0.kind == .named("Indexes") }).bytes, 0)
+        XCTAssertGreaterThan(try XCTUnwrap(slices.first { $0.kind == .named("TOAST") }).bytes, 0)
+
+        let view = try await client.storageBreakdown(for: .object(database: database,
+            object: DBObject(schema: schema, name: "item_view", type: .view)))
+        let databaseSize = try await client.storageBreakdown(for: .database(database))
+        XCTAssertNil(view)
+        let databaseBreakdown = try XCTUnwrap(databaseSize)
+        XCTAssertGreaterThan(databaseBreakdown.totalBytes, expectedLocal)
+        XCTAssertEqual(databaseBreakdown.slices.reduce(Int64(0)) { $0 + $1.bytes }, databaseBreakdown.totalBytes)
+        XCTAssertNotNil(databaseBreakdown.slices.first { $0.kind == .system })
+    }
+
     func testCompareAndApplyAcrossServers() async throws {
         let source = try await connect(.pg18), dest = try await connect(.pg16)
         let a = try await makeScratchSchema(on: source), b = try await makeScratchSchema(on: dest)

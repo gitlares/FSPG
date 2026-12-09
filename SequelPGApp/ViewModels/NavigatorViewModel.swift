@@ -1,5 +1,11 @@
 import Foundation
 
+enum NavigatorSelection: Hashable, Sendable {
+    case database(String)
+    case schema(database: String, name: String)
+    case object(database: String, object: DBObject)
+}
+
 /// Complexity level for sidebar display.
 enum SidebarComplexity: String, CaseIterable {
     case simple = "Simple"
@@ -161,6 +167,7 @@ struct SchemaObjects: Sendable {
 
     // Selection
     var selectedObject: DBObject?
+    var inspectedContainer: NavigatorSelection?
 
     /// Live filter typed into the sidebar's search field. When non-empty,
     /// category nodes list only objects whose name contains the text
@@ -285,6 +292,7 @@ struct SchemaObjects: Sendable {
         expandedSchemas.removeAll()
         expandedCategories.removeAll()
         selectedObject = nil
+        inspectedContainer = nil
         filterText = ""
     }
 

@@ -58,6 +58,7 @@ protocol PostgresClientProtocol: Sendable {
     func getColumns(schema: String, table: String) async throws -> [ColumnInfo]
     func getDiagramColumns(schema: String, tables: [String]) async throws -> [String: [ColumnInfo]]
     func getPrimaryKeys(schema: String, table: String) async throws -> [String]
+    func storageBreakdown(for selection: NavigatorSelection) async throws -> StorageBreakdown?
     func getApproximateRowCount(schema: String, table: String) async throws -> Int64
     func invalidateCache() async
     func listDatabases() async throws -> [String]
@@ -1600,6 +1601,98 @@ actor DatabaseClient: PostgresClientProtocol {
         if self.client === client { cachedPrimaryKeys.set(cacheKey, keys) }
         Log.db.info("Loaded \(keys.count) primary keys for \(cacheKey, privacy: .public)")
         return keys
+    }
+
+    func storageBreakdown(for selection: NavigatorSelection) async throws -> StorageBreakdown? {
+        guard let client else { throw AppError.notConnected }
+        let query: PostgresQuery
+        switch selection {
+        case let .database(name):
+            query = """
+                WITH schema_storage AS (
+                    SELECT n.nspname::text AS name, sum(pg_catalog.pg_total_relation_size(c.oid))::bigint AS bytes
+                    FROM pg_catalog.pg_class AS c
+                    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                    WHERE c.relkind IN ('r', 'm', 'S')
+                      AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+                      AND n.nspname !~ '^pg_(toast|temp)(_|$)'
+                    GROUP BY n.oid, n.nspname
+                )
+                SELECT s.name, COALESCE(s.bytes, 0)::bigint, d.bytes
+                FROM (SELECT pg_catalog.pg_database_size(\(name)::name) AS bytes) AS d
+                LEFT JOIN schema_storage AS s ON true
+                ORDER BY s.bytes DESC NULLS LAST, s.name
+                """
+        case let .schema(_, name):
+            // Indexes and TOAST are included in their relation's total.
+            // A partition contributes to the schema that physically owns it.
+            query = """
+                SELECT c.relname::text, COALESCE(pg_catalog.pg_total_relation_size(c.oid), 0), NULL::bigint
+                FROM pg_catalog.pg_namespace AS n
+                LEFT JOIN pg_catalog.pg_class AS c
+                  ON c.relnamespace = n.oid AND c.relkind IN ('r', 'm', 'S')
+                WHERE n.nspname = \(name)
+                ORDER BY 2 DESC, 1
+                """
+        case let .object(_, object):
+            guard object.type == .table || object.type == .materializedView else { return nil }
+            query = """
+                WITH RECURSIVE relations(oid, kind, toast_oid) AS (
+                    SELECT c.oid, c.relkind, c.reltoastrelid
+                    FROM pg_catalog.pg_class AS c
+                    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                    WHERE n.nspname = \(object.schema) AND c.relname = \(object.name)
+                      AND c.relkind IN ('r', 'p', 'm')
+                    UNION ALL
+                    SELECT child.oid, child.relkind, child.reltoastrelid
+                    FROM relations AS parent
+                    JOIN pg_catalog.pg_inherits AS i ON i.inhparent = parent.oid
+                    JOIN pg_catalog.pg_class AS child ON child.oid = i.inhrelid
+                    WHERE parent.kind = 'p' AND child.relkind IN ('r', 'p')
+                ), totals AS (
+                    SELECT sum(pg_catalog.pg_table_size(oid))::bigint AS tables,
+                           sum(pg_catalog.pg_indexes_size(oid))::bigint AS indexes,
+                           sum(CASE WHEN toast_oid = 0 THEN 0 ELSE
+                               pg_catalog.pg_total_relation_size(toast_oid) END)::bigint AS toast
+                    FROM relations
+                    HAVING count(*) > 0
+                )
+                SELECT parts.name, parts.bytes, NULL::bigint
+                FROM totals
+                CROSS JOIN LATERAL (VALUES
+                    ('Table data', GREATEST(tables - toast, 0)),
+                    ('Indexes', indexes),
+                    ('TOAST', toast)
+                ) AS parts(name, bytes)
+                ORDER BY parts.bytes DESC NULLS LAST, parts.name
+                """
+        }
+
+        var slices: [StorageBreakdown.Slice] = []
+        var listedBytes: Int64 = 0
+        var otherBytes: Int64 = 0
+        var databaseBytes: Int64?
+        var found = false
+        let rows = try await client.query(query)
+        for try await row in rows {
+            try Task.checkCancellation()
+            let (name, bytes, total) = try row.decode((String?, Int64?, Int64?).self)
+            found = true
+            databaseBytes = total
+            guard let name, let bytes, bytes > 0 else { continue }
+            listedBytes += bytes
+            if slices.count < 5 {
+                slices.append(.init(kind: .named(name), bytes: bytes))
+            } else {
+                otherBytes += bytes
+            }
+        }
+        guard found else { return nil }
+        if otherBytes > 0 { slices.append(.init(kind: .other, bytes: otherBytes)) }
+        if let databaseBytes, databaseBytes > listedBytes {
+            slices.append(.init(kind: .system, bytes: databaseBytes - listedBytes))
+        }
+        return StorageBreakdown(totalBytes: databaseBytes ?? listedBytes, slices: slices)
     }
 
     func getApproximateRowCount(schema: String, table: String) async throws -> Int64 {

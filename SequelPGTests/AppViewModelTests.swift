@@ -218,6 +218,8 @@ actor MockDatabaseClient: PostgresClientProtocol {
         return stubbedPrimaryKeys
     }
 
+    func storageBreakdown(for _: NavigatorSelection) async throws -> StorageBreakdown? { nil }
+
     func getApproximateRowCount(schema: String, table: String) async throws -> Int64 {
         if let rowCountGate {
             for await _ in rowCountGate { break }
