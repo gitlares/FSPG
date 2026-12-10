@@ -1024,7 +1024,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 50;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ATSApplicationFontsPath = Fonts;
                 INFOPLIST_FILE = SequelPGApp/Resources/UpdaterInfo.plist;
@@ -1050,7 +1050,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 50;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_ATSApplicationFontsPath = Fonts;
                 INFOPLIST_FILE = SequelPGApp/Resources/UpdaterInfo.plist;
@@ -1072,7 +1072,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 50;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sequelpg.tests;
@@ -1089,7 +1089,7 @@ AA2000000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; prod
 				BUNDLE_LOADER = "$(TEST_HOST)";
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 49;
+				CURRENT_PROJECT_VERSION = 50;
 				GENERATE_INFOPLIST_FILE = YES;
 				MARKETING_VERSION = 0.1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.sequelpg.tests;
