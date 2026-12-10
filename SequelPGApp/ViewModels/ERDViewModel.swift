@@ -22,6 +22,7 @@ import Foundation
     var offset: CGPoint = .zero
     /// Size of the on-screen canvas, reported by the view; used for fit-to-window.
     var viewportSize: CGSize = .zero
+    private var needsInitialViewport = true
 
     // Selection.
     var selectedNodeID: String?
@@ -51,7 +52,6 @@ import Foundation
     /// geometry settles (load, auto-layout, collapse/hide, drag end) — never on
     /// hover, selection, or viewport changes — so those stay cheap.
     private(set) var routes: [String: [ERDGeometry.Route]] = [:]
-    private(set) var overviewRoutes: [String: [ERDGeometry.Route]] = [:]
 
     static let minScale: CGFloat = 0.1
     static let maxScale: CGFloat = 2.5
@@ -62,8 +62,6 @@ import Foundation
         return diagram.nodes.count > 96 || diagram.edges.count > 180
             || routes.values.reduce(0) { $0 + $1.count } > 180
     }
-
-    var showsOverview: Bool { scale < 0.4 && isDenseDiagram }
 
     /// Nodes the user has not hidden, in stable id order.
     var visibleNodes: [ERDNode] {
@@ -108,11 +106,11 @@ import Foundation
         selectNode(nil)
         // Reset the viewport so a newly loaded schema doesn't inherit a stale
         // pan/zoom from the previously viewed one (which can push it off-screen).
-        scale = 1
+        scale = 0.5
         offset = .zero
+        needsInitialViewport = true
         if let routes {
             self.routes = routes
-            recomputeOverviewRoutes()
         } else {
             recomputeRoutes()
         }
@@ -122,7 +120,6 @@ import Foundation
         diagram = nil
         selectNode(nil)
         routes = [:]
-        overviewRoutes = [:]
     }
 
     func clear() {
@@ -141,17 +138,9 @@ import Foundation
     func recomputeRoutes() {
         guard diagram != nil else {
             routes = [:]
-            overviewRoutes = [:]
             return
         }
         routes = ERDRouter.routes(nodes: visibleNodes, edges: visibleEdges)
-        recomputeOverviewRoutes()
-    }
-
-    private func recomputeOverviewRoutes() {
-        overviewRoutes = isDenseDiagram
-            ? ERDRouter.routes(nodes: visibleNodes, edges: visibleEdges, avoidingObstacles: false, usingHeaders: true)
-            : [:]
     }
 
     // MARK: - Node mutation
@@ -199,6 +188,19 @@ import Foundation
     }
 
     // MARK: - Viewport
+
+    func positionInitialViewport() {
+        guard needsInitialViewport, viewportSize.width > 1, viewportSize.height > 1 else { return }
+        let nodes = visibleNodes
+        guard let first = nodes.min(by: { ($0.position.y, $0.position.x) < ($1.position.y, $1.position.x) }) else { return }
+        needsInitialViewport = false
+        if let selected = nodes.first(where: { $0.id == selectedNodeID }) {
+            let headerX = selected.position.x + ERDMetrics.nodeWidth / 2
+            offset = CGPoint(x: viewportSize.width * 0.4 - headerX * scale, y: 24 - selected.position.y * scale)
+        } else {
+            offset = CGPoint(x: 24 - first.position.x * scale, y: 24 - first.position.y * scale)
+        }
+    }
 
     var canZoomOut: Bool {
         if scale > Self.minScale { return true }
@@ -282,7 +284,7 @@ import Foundation
         guard layout.isReadable, diagram != nil else { return }
         diagram?.apply(layout: layout)
         // Intentionally does NOT restore scale/offset: the viewport is reframed
-        // (fit-to-window) on every open, so a stale saved pan/zoom can't push the
+        // on every open, so a stale saved pan/zoom can't push the
         // diagram off-screen. Only the node arrangement is persisted/restored.
         recomputeRoutes()
     }

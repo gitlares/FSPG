@@ -122,7 +122,7 @@ extension ScenarioContext {
 
     // MARK: Navigator
 
-    private func outlineRow(containing node: AXNode) throws -> AXNode {
+    func outlineRow(containing node: AXNode) throws -> AXNode {
         var current: AXNode? = node
         while let candidate = current, candidate.role != "AXRow" { current = candidate.parent }
         guard let row = current else { throw Failure("\(node) is not in a list row") }

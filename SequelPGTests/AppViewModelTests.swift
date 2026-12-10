@@ -825,12 +825,22 @@ final class AppViewModelTests: AppViewModelTestCase {
         vm.selectedTab = .diagram
         vm.showInspector = false
         await vm.loadDiagram(schema: "public")
+        let database = vm.navigatorVM.connectedDatabase
+        vm.navigatorVM.setDatabaseExpanded(database, false)
+        vm.navigatorVM.setSchemaExpanded(database, "public", false)
+        vm.navigatorVM.setCategoryExpanded(database, "public", .tables, false)
+        vm.navigatorVM.filterText = "users"
 
         await vm.selectDiagramTable("public.posts")
         XCTAssertEqual(vm.erdVM.selectedNodeID, "public.posts")
         XCTAssertEqual(vm.selectedTab, .diagram)
         XCTAssertTrue(vm.showInspector)
         XCTAssertEqual(vm.navigatorVM.selectedObject, DBObject(schema: "public", name: "posts", type: .table))
+        XCTAssertEqual(vm.navigatorVM.diagramReveal?.table, vm.navigatorVM.selectedObject)
+        XCTAssertTrue(vm.navigatorVM.isDatabaseExpanded(database))
+        XCTAssertTrue(vm.navigatorVM.isSchemaExpanded(database, "public"))
+        XCTAssertTrue(vm.navigatorVM.isCategoryExpanded(database, "public", .tables))
+        XCTAssertEqual(vm.navigatorVM.filterText, "")
         XCTAssertEqual(vm.tableVM.selectedObjectName, "posts")
         XCTAssertEqual(vm.tableVM.selectedObjectColumnCount, 2)
         XCTAssertEqual(vm.tabs.count, 1)

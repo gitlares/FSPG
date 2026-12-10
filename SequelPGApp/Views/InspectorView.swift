@@ -41,6 +41,11 @@ struct InspectorView: View {
                                 .padding(.bottom, 16)
                         }
 
+                        if appVM.selectedTab == .diagram, let diagram = appVM.erdVM.diagram,
+                           let nodeID = appVM.erdVM.selectedNodeID {
+                            diagramRelationships(diagram, selectedNodeID: nodeID)
+                        }
+
                         if let rowData = tableVM.selectedRowData, let rowIndex = tableVM.selectedRowIndex {
                             rowHeader(index: rowIndex)
                                 .padding(.bottom, 6)
@@ -127,6 +132,59 @@ struct InspectorView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(A11yID.Inspector.objectSummary)
+    }
+
+    private func diagramRelationships(_ diagram: ERDDiagram, selectedNodeID: String) -> some View {
+        let outgoing = diagram.edges.filter { $0.sourceNodeID == selectedNodeID }
+        let incoming = diagram.edges.filter { $0.targetNodeID == selectedNodeID && $0.sourceNodeID != selectedNodeID }
+        let tableNames = Dictionary(uniqueKeysWithValues: diagram.nodes.map { ($0.id, $0.name) })
+
+        return LazyVStack(alignment: .leading, spacing: 8) {
+            Divider()
+            Text("Diagram Relationships")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            if outgoing.isEmpty, incoming.isEmpty {
+                Text("No relationships in this diagram.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            if !outgoing.isEmpty {
+                relationshipGroup("References", edges: outgoing, tableNames: tableNames, incoming: false)
+            }
+            if !incoming.isEmpty {
+                relationshipGroup("Referenced by", edges: incoming, tableNames: tableNames, incoming: true)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(A11yID.Inspector.diagramRelationships)
+        .padding(.bottom, 16)
+    }
+
+    private func relationshipGroup(
+        _ title: LocalizedStringKey, edges: [ERDEdge], tableNames: [String: String], incoming: Bool
+    ) -> some View {
+        LazyVStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(edges) { edge in
+                let otherID = incoming ? edge.sourceNodeID : edge.targetNodeID
+                let source = edge.sourceColumns.joined(separator: ", ")
+                let target = edge.targetColumns.joined(separator: ", ")
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(tableNames[otherID] ?? otherID, systemImage: "link")
+                        .font(.callout.weight(.medium))
+                    if !source.isEmpty, !target.isEmpty {
+                        Text("\(source) → \(target)")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .help(edge.constraintName)
+            }
+        }
     }
 
     @ViewBuilder

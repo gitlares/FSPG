@@ -29,7 +29,20 @@ struct NavigatorView: View {
         VStack(spacing: 0) {
             filterBar
             Divider()
-            treeList
+            ScrollViewReader { proxy in
+                treeList
+                    .task(id: diagramRevealSchema) {
+                        guard case let .schema(database, schema) = diagramRevealSchema else { return }
+                        await appVM.loadSchemaObjects(db: database, schema: schema)
+                    }
+                    .task(id: readyDiagramReveal) {
+                        guard let reveal = readyDiagramReveal else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled, readyDiagramReveal == reveal else { return }
+                        proxy.scrollTo(NavigatorSelection.object(database: reveal.database, object: reveal.table),
+                                       anchor: .center)
+                    }
+            }
             Divider()
             bottomBar
         }
@@ -212,6 +225,18 @@ struct NavigatorView: View {
     }
 
     // MARK: - Tree List
+
+    private var diagramRevealSchema: NavigatorSelection? {
+        guard let reveal = navigatorVM.diagramReveal, reveal.database == navigatorVM.connectedDatabase else { return nil }
+        return .schema(database: reveal.database, name: reveal.table.schema)
+    }
+
+    private var readyDiagramReveal: NavigatorViewModel.DiagramReveal? {
+        guard let reveal = navigatorVM.diagramReveal, reveal.database == navigatorVM.connectedDatabase,
+              navigatorVM.selectedObject == reveal.table, navigatorVM.inspectedContainer == nil,
+              navigatorVM.isSchemaLoaded(db: reveal.database, schema: reveal.table.schema) else { return nil }
+        return reveal
+    }
 
     private var treeList: some View {
         List(selection: Binding<NavigatorSelection?>(
@@ -439,6 +464,7 @@ struct NavigatorView: View {
                         .help(obj.name)
                         .accessibilityIdentifier(A11yID.Navigator.object(schema: obj.schema, name: obj.name))
                         .padding(.leading, CGFloat(depth + 2) * 12)
+                        .id(NavigatorSelection.object(database: db, object: obj))
                         .tag(NavigatorSelection.object(database: db, object: obj))
                         .contextMenu {
                             if db != navigatorVM.connectedDatabase {

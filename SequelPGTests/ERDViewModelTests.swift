@@ -209,25 +209,28 @@ final class ERDViewModelTests: XCTestCase {
         XCTAssertEqual(vm.scale, 0.75)
     }
 
-    func testDenseOverviewRoutesAttachToHeadersAndRefreshWhenMoved() throws {
+    func testDiagramOpensAtHalfScaleOnSelectedTableAndKeepsUserZoom() {
         let vm = ERDViewModel()
         var diagram = sampleDiagram()
-        diagram.nodes += (0..<100).map { ERDNode(schema: "public", name: "table_\($0)", columns: []) }
-        diagram.nodes[0].position = CGPoint(x: 300, y: 150)
+        diagram.nodes[0].position = CGPoint(x: 12_000, y: 8_000)
         vm.setDiagram(diagram)
-        vm.zoom(to: 0.3)
+        vm.selectNode(diagram.nodes[0].id)
+        vm.positionInitialViewport()
+        vm.viewportSize = CGSize(width: 1000, height: 700)
+        vm.positionInitialViewport()
 
-        XCTAssertTrue(vm.showsOverview)
-        let edge = try XCTUnwrap(diagram.edges.first)
-        let original = try XCTUnwrap(diagram.node(id: edge.sourceNodeID))
-        let route = try XCTUnwrap(vm.overviewRoutes[edge.id]?.first)
-        XCTAssertEqual(route.points.first?.y, original.position.y + ERDMetrics.headerHeight / 2)
-
-        vm.moveNode(id: edge.sourceNodeID, to: CGPoint(x: 800, y: 450))
-        vm.recomputeRoutes()
-        XCTAssertEqual(vm.overviewRoutes[edge.id]?.first?.points.first?.y, 450 + ERDMetrics.headerHeight / 2)
-        vm.zoom(to: 0.5)
-        XCTAssertFalse(vm.showsOverview)
+        XCTAssertEqual(vm.scale, 0.5)
+        let node = diagram.nodes[0]
+        XCTAssertEqual(vm.offset.x + (node.position.x + ERDMetrics.nodeWidth / 2) * vm.scale, 400)
+        XCTAssertEqual(vm.offset.y + node.position.y * vm.scale, 24)
+        vm.fitToViewport()
+        let fit = vm.scale
+        let offset = vm.offset
+        XCTAssertLessThan(fit, ERDViewModel.minScale)
+        vm.viewportSize = CGSize(width: 800, height: 600)
+        vm.positionInitialViewport()
+        XCTAssertEqual(vm.scale, fit)
+        XCTAssertEqual(vm.offset, offset)
     }
 
     func testApplyAutoLayoutAssignsPositions() {
@@ -259,9 +262,9 @@ final class ERDViewModelTests: XCTestCase {
         XCTAssertEqual(restored.diagram?.node(id: "public.users")?.position, CGPoint(x: 50, y: 60))
         XCTAssertEqual(restored.diagram?.node(id: "public.orders")?.isCollapsed, true)
         XCTAssertEqual(restored.diagram?.node(id: "public.users")?.isHidden, true)
-        // …but the viewport is intentionally NOT restored (it's reframed on open),
+        // The viewport starts at its default rather than restoring a saved zoom,
         // so it stays at the default that setDiagram reset it to.
-        XCTAssertEqual(restored.scale, 1)
+        XCTAssertEqual(restored.scale, 0.5)
         XCTAssertEqual(restored.offset, .zero)
     }
 

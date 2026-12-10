@@ -43,9 +43,14 @@ extension Scenarios {
                     try ui.expect(Query(identifier: order, label: "related table", partial: true))
                 }
                 try ui.step("select a related table and keep the standard inspector") {
+                    try ui.setNavigatorExpanded(A11yID.Navigator.schema("diagram_ui"), false)
                     try ui.press(id: order)
                     try ui.expectContains(id: A11yID.Inspector.objectSummary, "orders")
                     try ui.expectContains(id: A11yID.Inspector.objectSummary, "Columns")
+                    try ui.expectContains(id: A11yID.Inspector.diagramRelationships, "customers")
+                    let orderInNavigator = try ui.expect(id: A11yID.Navigator.object(schema: "diagram_ui", name: "orders"))
+                    let orderRow = try ui.outlineRow(containing: orderInNavigator)
+                    try ui.session.waitUntil("orders selected in the navigator") { orderRow.isSelected }
                     try ui.expect(Query(identifier: customer, label: "related table", partial: true))
                     try ui.expect(ui.session.find(Query(identifier: unrelated, label: "related table", partial: true)).isEmpty,
                                   "An unrelated table must remain neutral")
@@ -53,6 +58,7 @@ extension Scenarios {
                 try ui.step("choose a table with no relations") {
                     try ui.press(id: unrelated)
                     try ui.expectContains(id: A11yID.Inspector.objectSummary, "unrelated")
+                    try ui.expectContains(id: A11yID.Inspector.diagramRelationships, "No relationships")
                     try ui.expect(ui.session.find(Query(identifier: customer, label: "related table", partial: true)).isEmpty,
                                   "The prior relationship highlight must clear")
                 }

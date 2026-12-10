@@ -9,10 +9,7 @@ struct ERDTableNodeView: View {
     let node: ERDNode
     var isSelected: Bool = false
     var isRelated: Bool = false
-    var showsColumns = true
     var onSelect: (() -> Void)?
-
-    private var hasColumnBody: Bool { showsColumns && !node.isCollapsed }
 
     private var outline: Color {
         if isSelected { return Theme.accent }
@@ -28,14 +25,14 @@ struct ERDTableNodeView: View {
     var body: some View {
         VStack(spacing: 0) {
             accessibleHeader
-            if hasColumnBody {
+            if !node.isCollapsed {
                 Rectangle().fill(Theme.line).frame(height: ERDMetrics.headerDividerHeight)
                 columnRows
             }
         }
         .frame(
             width: ERDMetrics.nodeWidth,
-            height: ERDMetrics.nodeHeight(columnCount: node.columns.count, collapsed: !hasColumnBody),
+            height: ERDMetrics.nodeHeight(columnCount: node.columns.count, collapsed: node.isCollapsed),
             alignment: .top
         )
         .background(Theme.diagramCard)
@@ -44,7 +41,7 @@ struct ERDTableNodeView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(outline, lineWidth: isSelected || isRelated ? 3 : 1.5)
         )
-        .shadow(color: .black.opacity(showsColumns ? 0.18 : 0), radius: 6, x: 0, y: 2)
+        .shadow(color: .black.opacity(0.18), radius: 6, x: 0, y: 2)
     }
 
     @ViewBuilder
@@ -65,13 +62,11 @@ struct ERDTableNodeView: View {
 
     private var header: some View {
         HStack(spacing: 6) {
-            if showsColumns {
-                Image(systemName: node.isCollapsed ? "chevron.right" : "chevron.down")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Theme.ink3)
-            }
+            Image(systemName: node.isCollapsed ? "chevron.right" : "chevron.down")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Theme.ink3)
             Text(node.name)
-                .font(Theme.mono(size: showsColumns ? 12 : 18, weight: .bold))
+                .font(Theme.mono(size: 12, weight: .bold))
                 .foregroundStyle(Theme.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)

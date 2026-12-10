@@ -2,6 +2,12 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
+## 0.1.0-beta.9 · Build 52
+
+- Open schema diagrams at 50% zoom. Keep table columns and their foreign-key connections visible when zooming out. Use **Fit** to frame the whole schema.
+- Select a table in the diagram to expand its branch, scroll to it, and select it in the left navigator.
+- Show the selected table’s incoming and outgoing diagram relationships and their column mappings alongside its row count, column count, and disk usage in the inspector.
+
 ## 0.1.0-beta.8 · Build 51
 
 - Simplify diagram zoom controls with minus, plus, and Fit. Use the zoom percentage to return to 100%. Fit can go below 10% for very large schemas, and zooming from an empty margin keeps the diagram in view.

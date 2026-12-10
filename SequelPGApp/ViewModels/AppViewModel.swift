@@ -328,9 +328,7 @@ struct CascadeDeleteBuilder {
                   connectedProfile == profile, erdVM.selectedSchema == schema else { return }
             erdVM.setDiagram(diagram, routes: routes)
             if navigatorVM.inspectedContainer == nil { erdVM.selectTable(navigatorVM.selectedObject) }
-            // Always frame the whole diagram (no-op until the canvas reports its
-            // size, after which the canvas fits it on appear).
-            erdVM.fitToViewport()
+            erdVM.positionInitialViewport()
             erdVM.errorMessage = nil
             Log.ui.info("UI: loaded ERD for schema \(schema, privacy: .public) (\(diagram.nodes.count) tables)")
         } catch {
@@ -349,7 +347,9 @@ struct CascadeDeleteBuilder {
 
         erdVM.selectNode(id)
         showInspector = true
-        await selectObject(DBObject(schema: node.schema, name: node.name, type: .table))
+        let table = DBObject(schema: node.schema, name: node.name, type: .table)
+        navigatorVM.revealDiagramTable(table)
+        await selectObject(table)
     }
 
     /// Persists the current diagram view state for the active profile + schema.

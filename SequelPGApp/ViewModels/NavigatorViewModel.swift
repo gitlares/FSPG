@@ -169,6 +169,14 @@ struct SchemaObjects: Sendable {
     var selectedObject: DBObject?
     var inspectedContainer: NavigatorSelection?
 
+    struct DiagramReveal: Equatable, Hashable {
+        let id = UUID()
+        let database: String
+        let table: DBObject
+    }
+
+    private(set) var diagramReveal: DiagramReveal?
+
     /// Live filter typed into the sidebar's search field. When non-empty,
     /// category nodes list only objects whose name contains the text
     /// (case-insensitive), categories without matches are hidden, and the
@@ -176,8 +184,10 @@ struct SchemaObjects: Sendable {
     var filterText: String = ""
 
     var isFiltering: Bool {
-        !filterText.trimmingCharacters(in: .whitespaces).isEmpty
+        !filterNeedle.isEmpty
     }
+
+    private var filterNeedle: String { filterText.trimmingCharacters(in: .whitespaces) }
 
     /// Databases currently being loaded (for showing loading indicators in the navigator).
     var loadingDatabases: Set<String> = []
@@ -205,7 +215,7 @@ struct SchemaObjects: Sendable {
     /// `objects(for:schema:category:)` when no filter is active.
     func filteredObjects(for db: String, schema: String, category: ObjectCategory) -> [DBObject] {
         let all = objects(for: db, schema: schema, category: category)
-        let needle = filterText.trimmingCharacters(in: .whitespaces)
+        let needle = filterNeedle
         guard !needle.isEmpty else { return all }
         return all.filter { $0.name.localizedCaseInsensitiveContains(needle) }
     }
@@ -249,6 +259,15 @@ struct SchemaObjects: Sendable {
         if expanded { expandedCategories.insert(key) } else { expandedCategories.remove(key) }
     }
 
+    func revealDiagramTable(_ table: DBObject) {
+        let database = connectedDatabase
+        setDatabaseExpanded(database, true)
+        setSchemaExpanded(database, table.schema, true)
+        setCategoryExpanded(database, table.schema, .tables, true)
+        if isFiltering, !table.name.localizedCaseInsensitiveContains(filterNeedle) { filterText = "" }
+        diagramReveal = DiagramReveal(database: database, table: table)
+    }
+
     // MARK: - Data Loading
 
     func setDatabases(_ databases: [String], current: String) {
@@ -284,6 +303,7 @@ struct SchemaObjects: Sendable {
     func clear() {
         databases = []
         connectedDatabase = ""
+        diagramReveal = nil
         schemasPerDatabase.removeAll()
         objectsPerKey.removeAll()
         _allLoadedTablesCache = nil

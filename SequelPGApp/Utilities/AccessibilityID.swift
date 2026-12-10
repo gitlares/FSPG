@@ -57,6 +57,7 @@ enum A11yID {
 
     enum Inspector {
         static let objectSummary = "inspector.objectSummary"
+        static let diagramRelationships = "inspector.diagramRelationships"
     }
 
     enum Diagram {

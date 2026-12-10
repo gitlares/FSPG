@@ -20,13 +20,8 @@ struct ERDCanvasView: View {
     /// Relationship line currently under the cursor.
     @State private var hoveredEdgeID: String?
     @State private var lineReveal: CGFloat = 0
-    @State private var showsAllOverviewRelationships = false
 
     private var isDraggingNode: Bool { !nodeDragStart.isEmpty }
-    private var limitsOverviewRelationships: Bool { erdVM.showsOverview && !showsAllOverviewRelationships }
-    private var cachedRoutes: [String: [ERDGeometry.Route]] {
-        erdVM.showsOverview ? erdVM.overviewRoutes : erdVM.routes
-    }
 
     var body: some View {
         // GeometryReader pins the canvas to exactly the available area; the
@@ -54,17 +49,6 @@ struct ERDCanvasView: View {
                     erdVM.offset.y += delta.y
                 })
             }
-            .overlay(alignment: .bottomTrailing) {
-                if erdVM.showsOverview && !erdVM.overviewRoutes.isEmpty {
-                    Toggle("Show all relationships", isOn: $showsAllOverviewRelationships)
-                        .toggleStyle(.checkbox)
-                        .controlSize(.small)
-                        .padding(8)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
-                        .padding(12)
-                        .help("The overview shows the selected table’s relationships by default.")
-                }
-            }
             .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
                 switch phase {
                 case let .active(location):
@@ -75,23 +59,15 @@ struct ERDCanvasView: View {
             }
             .onAppear {
                 erdVM.viewportSize = geo.size
-                autoFitIfDefault()
+                erdVM.positionInitialViewport()
             }
             .onChange(of: geo.size) { _, newSize in
                 erdVM.viewportSize = newSize
-                autoFitIfDefault()
+                erdVM.positionInitialViewport()
             }
             .onDisappear { appVM.saveDiagramLayout() }
             .task(id: reduceMotion) { await revealLines() }
         }
-    }
-
-    /// Fits the diagram to the viewport only when the viewport is still at its
-    /// default (i.e. no saved or user-set pan/zoom), so opening the tab frames
-    /// the whole diagram without overriding a deliberate zoom.
-    private func autoFitIfDefault() {
-        guard erdVM.scale == 1, erdVM.offset == .zero, !erdVM.visibleNodes.isEmpty else { return }
-        erdVM.fitToViewport()
     }
 
     private func diagramContent(viewport: CGSize) -> some View {
@@ -99,20 +75,16 @@ struct ERDCanvasView: View {
         let edges = erdVM.visibleEdges
         let largeDiagram = erdVM.isDenseDiagram
         let geometry = ERDEdgesCanvas.Viewport(size: viewport, offset: erdVM.offset, scale: erdVM.scale)
-        let showColumns = !erdVM.showsOverview
-        let drawnNodes = largeDiagram ? visibleCards(in: geometry, from: nodes, showColumns: showColumns) : nodes
+        let drawnNodes = largeDiagram ? visibleCards(in: geometry, from: nodes) : nodes
         let connections = erdVM.highlightedConnections(in: edges)
-        let drawnEdges = limitsOverviewRelationships
-            ? edges.filter { connections.edgeIDs.contains($0.id) || $0.id == erdVM.selectedRelationship?.id }
-            : edges
         let contentSize = ERDGeometry.contentBounds(of: nodes)
         return ZStack(alignment: .topLeading) {
-            connectorLayer(nodes: nodes, edges: drawnEdges, related: connections.edgeIDs,
+            connectorLayer(nodes: nodes, edges: edges, related: connections.edgeIDs,
                            geometry: geometry, largeDiagram: largeDiagram)
 
             ZStack(alignment: .topLeading) {
                 ForEach(drawnNodes) { node in
-                    interactiveNode(node, isRelated: connections.nodeIDs.contains(node.id), showColumns: showColumns)
+                    interactiveNode(node, isRelated: connections.nodeIDs.contains(node.id))
                 }
             }
             .frame(width: contentSize.width, height: contentSize.height, alignment: .topLeading)
@@ -132,19 +104,18 @@ struct ERDCanvasView: View {
         return ERDEdgesCanvas(
             nodes: nodes, edges: edges, routes: routes,
             highlightedEdgeID: erdVM.selectedRelationship?.id ?? hoveredEdgeID,
-            relatedEdgeIDs: related, minimumLineWidth: (erdVM.showsOverview ? 0.45 : 0.8) / geometry.scale,
+            relatedEdgeIDs: related, minimumLineWidth: 0.8 / geometry.scale,
             showsCardinality: false, revealProgress: progress, viewport: geometry, sweepsConnectors: sweep
         )
     }
 
     private func connectorRoutes(nodes: [ERDNode], edges: [ERDEdge]) -> [String: [ERDGeometry.Route]] {
-        guard isDraggingNode else { return cachedRoutes }
+        guard isDraggingNode else { return erdVM.routes }
         let movingEdges = edges.filter { nodeDragStart[$0.sourceNodeID] != nil || nodeDragStart[$0.targetNodeID] != nil }
         let endpointIDs = Set(movingEdges.flatMap { [$0.sourceNodeID, $0.targetNodeID] })
         let movingEndpoints = nodes.filter { endpointIDs.contains($0.id) }
-        let direct = ERDRouter.routes(nodes: movingEndpoints, edges: movingEdges, avoidingObstacles: false,
-                                      usingHeaders: erdVM.showsOverview)
-        return cachedRoutes.merging(direct) { _, moved in moved }
+        let direct = ERDRouter.routes(nodes: movingEndpoints, edges: movingEdges, avoidingObstacles: false)
+        return erdVM.routes.merging(direct) { _, moved in moved }
     }
 
     private func revealLines() async {
@@ -161,20 +132,17 @@ struct ERDCanvasView: View {
         }
     }
 
-    private func visibleCards(in viewport: ERDEdgesCanvas.Viewport, from nodes: [ERDNode], showColumns: Bool) -> [ERDNode] {
+    private func visibleCards(in viewport: ERDEdgesCanvas.Viewport, from nodes: [ERDNode]) -> [ERDNode] {
         let margin = 48 / viewport.scale
         let bounds = viewport.diagramBounds.insetBy(dx: -margin, dy: -margin)
         return nodes.filter { node in
-            var frame = ERDGeometry.frame(for: node)
-            if !showColumns { frame.size.height = ERDMetrics.headerHeight }
-            return nodeDragStart[node.id] != nil || bounds.intersects(frame)
+            nodeDragStart[node.id] != nil || bounds.intersects(ERDGeometry.frame(for: node))
         }
     }
 
-    private func interactiveNode(_ node: ERDNode, isRelated: Bool, showColumns: Bool) -> some View {
+    private func interactiveNode(_ node: ERDNode, isRelated: Bool) -> some View {
         let isSelected = node.id == erdVM.selectedNodeID
         return ERDTableNodeView(node: node, isSelected: isSelected, isRelated: isRelated,
-                                showsColumns: showColumns,
                                 onSelect: { selectTable(node.id) })
             .offset(x: node.position.x, y: node.position.y)
             .gesture(nodeDrag(node))
@@ -243,20 +211,10 @@ struct ERDCanvasView: View {
     /// The relationship line nearest the given diagram-space point, within a
     /// small (zoom-independent) tolerance, or nil.
     private func edge(at point: CGPoint) -> String? {
-        let tolerance = (erdVM.showsOverview ? 4 : 8) / erdVM.scale
-        let routes = cachedRoutes
-        let visibleIDs: Set<String>?
-        if limitsOverviewRelationships {
-            var related = erdVM.highlightedConnections(in: erdVM.visibleEdges).edgeIDs
-            if let selected = erdVM.selectedRelationship { related.insert(selected.id) }
-            guard !related.isEmpty else { return nil }
-            visibleIDs = related
-        } else {
-            visibleIDs = nil
-        }
+        let tolerance = 8 / erdVM.scale
         var bestID: String?
         var bestDistance = tolerance
-        for (id, paths) in routes where visibleIDs?.contains(id) ?? true {
+        for (id, paths) in erdVM.routes {
             for route in paths {
                 guard route.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point) else { continue }
                 let distance = ERDGeometry.distance(from: point, toPolyline: route.points)
