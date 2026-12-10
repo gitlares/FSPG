@@ -6,6 +6,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/gitlares/FSPG</link>
     <description>Signed beta updates for FS Postgree on Apple Silicon.</description>
     <item>
+      <title>FS Postgree 0.1.0 Beta 8</title>
+      <description><![CDATA[<p>Zoom with minus and plus, fit very large schemas to the window, and return to 100% from the zoom menu. Dense overviews show compact table headers and highlight the selected table’s relationships. Dark appearance makes selected tables and related connectors easier to distinguish.</p>]]></description>
+      <pubDate>Thu, 10 Dec 2026 17:00:59 -0600</pubDate>
+      <sparkle:version>51</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.8/FSPG-0.1.0-beta.8-macos-arm64.zip" sparkle:edSignature="FIyi+Sjw93GvAaNpmnmqRd4aE4xsK91y/xL9p4+XkLAZEDxAd4g7mKvWFX1LYWR63vxuKUKjzBbYeIoxhtIwAw==" length="44966906" type="application/octet-stream"></enclosure>
+    </item>
+    <item>
       <title>FS Postgree 0.1.0 Beta 7</title>
       <description><![CDATA[<p>The diagram follows schema selections in the navigator and keeps the schema picker visible when there are no tables. Large diagrams render the visible area and reveal relationship lines after the tables appear. The filter is now above the saved connections.</p>]]></description>
       <pubDate>Thu, 10 Dec 2026 16:44:25 -0600</pubDate>
@@ -70,6 +79,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: MU9SIdIhVP/fYQo/E0l8KLQ5dN8L6zmiCvtOG3mQcmKDvxAfi4bncXa8dlK/ceInLP3Hym/LclbEEvvVBcI8Aw==
-length: 6394
+edSignature: dIQDNejxr2KCsys6ywrxOqPwpx7CLpProaFFaJVL3RrqU+M9e7E5TYKzSidWfzkxSNHhm2d470Hm6i5xhkvNCw==
+length: 7335
 -->
