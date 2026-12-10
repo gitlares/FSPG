@@ -4,6 +4,8 @@ Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For 
 
 ## Unreleased
 
+- Selecting a table in the Diagram shows its usual inspector details. Its direct relationships and neighboring tables are highlighted in blue.
+
 - Keep each Content tab's row count while you switch tabs. Cap the fallback exact count at 10 seconds.
 - Preserve foreign-key filters when column metadata fails to load.
 - Keep Content on the last loaded page if the next page is empty or fails. Ignore repeated clicks while a page is loading.

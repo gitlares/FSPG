@@ -80,6 +80,34 @@ final class ERDViewModelTests: XCTestCase {
         XCTAssertNil(vm.selectedRelationship)
     }
 
+    func testSelectedTableHighlightsItsDirectConnectionsInBothDirections() throws {
+        let vm = ERDViewModel()
+        var diagram = sampleDiagram()
+        let relationship = try XCTUnwrap(diagram.edges.first)
+        diagram.edges.append(ERDEdge(id: "self", constraintName: "self", sourceNodeID: "public.users",
+                                     sourceColumns: ["id"], targetNodeID: "public.users", targetColumns: ["id"],
+                                     cardinality: .oneToOne))
+        vm.setDiagram(diagram)
+
+        vm.selectTable(DBObject(schema: "public", name: "orders", type: .table))
+        var connections = vm.highlightedConnections(in: vm.visibleEdges)
+        XCTAssertEqual(connections.edgeIDs, [relationship.id])
+        XCTAssertEqual(connections.nodeIDs, ["public.users"])
+
+        vm.selectTable(DBObject(schema: "public", name: "users", type: .table))
+        connections = vm.highlightedConnections(in: vm.visibleEdges)
+        XCTAssertEqual(connections.edgeIDs, [relationship.id, "self"])
+        XCTAssertEqual(connections.nodeIDs, ["public.orders"])
+
+        vm.hideNode(id: "public.orders")
+        connections = vm.highlightedConnections(in: vm.visibleEdges)
+        XCTAssertEqual(connections.edgeIDs, ["self"])
+        XCTAssertTrue(connections.nodeIDs.isEmpty)
+
+        vm.selectRelationship("self")
+        XCTAssertTrue(vm.highlightedConnections(in: vm.visibleEdges).edgeIDs.isEmpty)
+    }
+
     func testMoveNode() {
         let vm = ERDViewModel()
         vm.setDiagram(sampleDiagram())

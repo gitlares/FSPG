@@ -8,10 +8,17 @@ import SwiftUI
 struct ERDTableNodeView: View {
     let node: ERDNode
     var isSelected: Bool = false
+    var isRelated: Bool = false
+    var onSelect: (() -> Void)?
+
+    private var outline: Color {
+        if isSelected { return Theme.accent }
+        return isRelated ? Theme.blue : Theme.line2
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            accessibleHeader
             if !node.isCollapsed {
                 Rectangle().fill(Theme.line).frame(height: ERDMetrics.headerDividerHeight)
                 columnRows
@@ -26,9 +33,25 @@ struct ERDTableNodeView: View {
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(isSelected ? Theme.accent : Theme.line2, lineWidth: isSelected ? 2 : 1)
+                .strokeBorder(outline, lineWidth: isSelected || isRelated ? 2 : 1)
         )
         .shadow(color: .black.opacity(0.18), radius: 6, x: 0, y: 2)
+    }
+
+    @ViewBuilder
+    private var accessibleHeader: some View {
+        if let onSelect {
+            let name = "\(node.schema).\(node.name)"
+            header
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(isRelated ? "\(name), related table" : name)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier(A11yID.Diagram.table(node.id))
+                .accessibilityAction { onSelect() }
+        } else {
+            header
+        }
     }
 
     private var header: some View {
@@ -42,6 +65,12 @@ struct ERDTableNodeView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 4)
+            if isRelated {
+                Image(systemName: "link")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.blue)
+                    .accessibilityHidden(true)
+            }
             if node.isCollapsed {
                 Text("\(node.columns.count)")
                     .font(Theme.mono(size: 10))

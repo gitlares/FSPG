@@ -42,6 +42,9 @@ struct ERDEdgesCanvas: View {
     var routes: [String: [ERDGeometry.Route]]?
     /// Selected or hovered edge, drawn on top in the accent color.
     var highlightedEdgeID: String?
+    /// Connections of the selected table, between the normal layer and the
+    /// individually selected or hovered connector.
+    var relatedEdgeIDs: Set<String> = []
     var minimumLineWidth: CGFloat = 0
     var showsCardinality = true
 
@@ -53,28 +56,32 @@ struct ERDEdgesCanvas: View {
         Canvas { context, _ in
             let resolved = routes.flatMap { $0.isEmpty ? nil : $0 }
                 ?? ERDRouter.routes(nodes: nodes, edges: edges, avoidingObstacles: routes == nil)
-            for edge in edges where edge.id != highlightedEdgeID {
-                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], highlighted: false)
+            for edge in edges where edge.id != highlightedEdgeID && !relatedEdgeIDs.contains(edge.id) {
+                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], emphasis: nil)
+            }
+            for edge in edges where edge.id != highlightedEdgeID && relatedEdgeIDs.contains(edge.id) {
+                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], emphasis: Theme.blue)
             }
             if let edge = edges.first(where: { $0.id == highlightedEdgeID }) {
-                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], highlighted: true)
+                let emphasis = relatedEdgeIDs.contains(edge.id) ? Theme.blue : Theme.accent
+                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], emphasis: emphasis)
             }
         }
         .frame(width: contentSize.width, height: contentSize.height)
         .allowsHitTesting(false)
     }
 
-    private func drawEdge(context: GraphicsContext, edge: ERDEdge, routes: [ERDGeometry.Route], highlighted: Bool) {
-        let lineColor = highlighted ? Theme.accent : Theme.diagramConnector
-        let markerColor = highlighted ? Theme.accent : Theme.ink2
-        let lineWidth = max(highlighted ? 2.5 : 1.5, minimumLineWidth * (highlighted ? 1.8 : 1))
+    private func drawEdge(context: GraphicsContext, edge: ERDEdge, routes: [ERDGeometry.Route], emphasis: Color?) {
+        let lineColor = emphasis ?? Theme.diagramConnector
+        let markerColor = emphasis ?? Theme.ink2
+        let lineWidth = max(emphasis == nil ? 1.5 : 2.5, minimumLineWidth * (emphasis == nil ? 1 : 1.8))
         for route in routes {
             guard let from = route.points.first, let to = route.points.last, route.points.count >= 2 else { continue }
             context.stroke(Path(route.path), with: .color(lineColor),
                            style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))
 
             let childDot = Path(ellipseIn: CGRect(x: from.x - 3, y: from.y - 3, width: 6, height: 6))
-            context.fill(childDot, with: .color(highlighted ? Theme.accent : Theme.blue))
+            context.fill(childDot, with: .color(emphasis ?? Theme.blue))
 
             let incoming = route.points[route.points.count - 2]
             let angle = atan2(to.y - incoming.y, to.x - incoming.x)

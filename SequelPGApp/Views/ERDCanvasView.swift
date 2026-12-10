@@ -78,18 +78,22 @@ struct ERDCanvasView: View {
     }
 
     private var scaledContent: some View {
-        ZStack(alignment: .topLeading) {
+        let nodes = erdVM.visibleNodes
+        let edges = erdVM.visibleEdges
+        let connections = erdVM.highlightedConnections(in: edges)
+        return ZStack(alignment: .topLeading) {
             ERDEdgesCanvas(
-                nodes: erdVM.visibleNodes,
-                edges: erdVM.visibleEdges,
+                nodes: nodes,
+                edges: edges,
                 routes: isDraggingNode ? [:] : erdVM.routes,
                 highlightedEdgeID: erdVM.selectedRelationship?.id ?? hoveredEdgeID,
+                relatedEdgeIDs: connections.edgeIDs,
                 minimumLineWidth: 0.8 / erdVM.scale,
                 showsCardinality: false
             )
 
-            ForEach(erdVM.visibleNodes) { node in
-                interactiveNode(node)
+            ForEach(nodes) { node in
+                interactiveNode(node, isRelated: connections.nodeIDs.contains(node.id))
             }
         }
         .frame(width: contentSize.width, height: contentSize.height, alignment: .topLeading)
@@ -97,12 +101,14 @@ struct ERDCanvasView: View {
         .offset(x: erdVM.offset.x, y: erdVM.offset.y)
     }
 
-    private func interactiveNode(_ node: ERDNode) -> some View {
-        ERDTableNodeView(node: node, isSelected: node.id == erdVM.selectedNodeID)
+    private func interactiveNode(_ node: ERDNode, isRelated: Bool) -> some View {
+        let isSelected = node.id == erdVM.selectedNodeID
+        return ERDTableNodeView(node: node, isSelected: isSelected, isRelated: isRelated,
+                                onSelect: { selectTable(node.id) })
             .offset(x: node.position.x, y: node.position.y)
             .gesture(nodeDrag(node))
             .onTapGesture(count: 2) { toggleCollapse(node) }
-            .onTapGesture { erdVM.selectNode(node.id) }
+            .onTapGesture { selectTable(node.id) }
             .contextMenu {
                 Button(node.isCollapsed ? "Expand" : "Collapse") { toggleCollapse(node) }
                 Button("Hide Table") {
@@ -113,6 +119,10 @@ struct ERDCanvasView: View {
     }
 
     // MARK: - Edits
+
+    private func selectTable(_ id: String) {
+        Task { await appVM.selectDiagramTable(id) }
+    }
 
     private func toggleCollapse(_ node: ERDNode) {
         erdVM.toggleCollapse(id: node.id)
@@ -156,6 +166,7 @@ struct ERDCanvasView: View {
             erdVM.selectNode(nil)
             return
         }
+        appVM.navigatorVM.inspectedContainer = nil
         erdVM.selectRelationship(id)
         appVM.showInspector = true
     }

@@ -14,7 +14,10 @@ struct DiagramTabView: View {
             Divider()
             content
         }
-        .task { await initialLoad() }
+        .onChange(of: appVM.navigatorVM.selectedObject) { _, object in
+            erdVM.selectTable(object)
+        }
+        .task(id: appVM.navigatorVM.connectedDatabase) { await initialLoad() }
         .sheet(isPresented: $showExportSheet) {
             ERDExportSheet()
                 .environment(erdVM)
@@ -231,10 +234,13 @@ struct DiagramTabView: View {
 
     private func initialLoad() async {
         await appVM.refreshDiagramSchemas()
+        guard !Task.isCancelled else { return }
         // Load when nothing is shown yet, or when the loaded diagram is for a
         // different schema than the one now selected (e.g. after reconnecting).
         if let schema = erdVM.selectedSchema, erdVM.diagram?.schema != schema {
             await appVM.loadDiagram(schema: schema)
+        } else if erdVM.selectedRelationship == nil {
+            erdVM.selectTable(appVM.navigatorVM.selectedObject)
         }
     }
 

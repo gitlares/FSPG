@@ -820,6 +820,25 @@ final class AppViewModelTests: AppViewModelTestCase {
         XCTAssertEqual(lastTable, "sessions")
     }
 
+    func testDiagramTableSelectionUsesTheNavigatorInspectorDataWithoutLeavingDiagram() async {
+        await makeConnectedVM()
+        vm.selectedTab = .diagram
+        vm.showInspector = false
+        await vm.loadDiagram(schema: "public")
+
+        await vm.selectDiagramTable("public.posts")
+        XCTAssertEqual(vm.erdVM.selectedNodeID, "public.posts")
+        XCTAssertEqual(vm.selectedTab, .diagram)
+        XCTAssertTrue(vm.showInspector)
+        XCTAssertEqual(vm.navigatorVM.selectedObject, DBObject(schema: "public", name: "posts", type: .table))
+        XCTAssertEqual(vm.tableVM.selectedObjectName, "posts")
+        XCTAssertEqual(vm.tableVM.selectedObjectColumnCount, 2)
+        XCTAssertEqual(vm.tabs.count, 1)
+
+        await vm.selectDiagramTable("public.posts")
+        XCTAssertEqual(vm.tabs.count, 1)
+    }
+
     func testSelectObjectLoadsContentWhenContentTabActive() async {
         await makeConnectedVM()
         vm.selectedTab = .content

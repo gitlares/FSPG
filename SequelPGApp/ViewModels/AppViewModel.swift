@@ -247,7 +247,9 @@ struct CascadeDeleteBuilder {
     /// chooses a sensible default schema (the selected object's schema, else the
     /// first available). Cheap and idempotent — safe to call when the tab opens.
     func refreshDiagramSchemas() async {
+        guard let profile = connectedProfile else { return }
         let schemas = (try? await dbClient.listSchemas()) ?? []
+        guard !Task.isCancelled, connectedProfile == profile else { return }
         erdVM.availableSchemas = schemas
         if erdVM.selectedSchema == nil || !(schemas.contains(erdVM.selectedSchema ?? "")) {
             erdVM.selectedSchema = navigatorVM.selectedObject?.schema ?? schemas.first
@@ -258,7 +260,8 @@ struct CascadeDeleteBuilder {
     /// applies auto-layout, and pushes it into `erdVM`. Sole `dbClient` caller for
     /// the ERD, mirroring how `selectObject` drives `tableVM`.
     func loadDiagram(schema: String) async {
-        guard isConnected else { return }
+        guard isConnected, let profile = connectedProfile else { return }
+        erdVM.selectedSchema = schema
         erdVM.isLoading = true
         erdVM.errorMessage = nil
         do {
@@ -266,6 +269,7 @@ struct CascadeDeleteBuilder {
             let foreignKeys = try await dbClient.listForeignKeys(schema: schema)
 
             let columnsByTable = try await dbClient.getDiagramColumns(schema: schema, tables: tables.map(\.name))
+            guard connectedProfile == profile, erdVM.selectedSchema == schema else { return }
 
             var diagram = ERDDiagram.build(
                 schema: schema,
@@ -273,7 +277,7 @@ struct CascadeDeleteBuilder {
                 columnsByTable: columnsByTable,
                 foreignKeys: foreignKeys
             )
-            let saved = connectedProfile.flatMap { erdLayoutStore.load(profileID: $0.id, schema: schema) }
+            let saved = erdLayoutStore.load(profileID: profile.id, schema: schema)
             let layout = saved.flatMap { $0.isReadable && $0.positionsAreReasonable ? $0 : nil }
             // A layout with positions for every table can be restored directly.
             // Seed any new tables before restoring the saved arrangement.
@@ -285,17 +289,29 @@ struct CascadeDeleteBuilder {
             }
 
             erdVM.setDiagram(diagram, restoring: layout)
-            erdVM.selectedSchema = schema
+            erdVM.selectTable(navigatorVM.selectedObject)
             // Always frame the whole diagram (no-op until the canvas reports its
             // size, after which the canvas fits it on appear).
             erdVM.fitToViewport()
             erdVM.errorMessage = nil
             Log.ui.info("UI: loaded ERD for schema \(schema, privacy: .public) (\(diagram.nodes.count) tables)")
         } catch {
+            guard connectedProfile == profile, erdVM.selectedSchema == schema else { return }
             erdVM.errorMessage = error.localizedDescription
             Log.ui.error("UI: ERD load failed - \(error.localizedDescription, privacy: .public)")
         }
         erdVM.isLoading = false
+    }
+
+    /// Use the same object-selection path as the navigator so the inspector
+    /// reads the usual table metadata, counts and storage for this table.
+    func selectDiagramTable(_ id: String) async {
+        guard isConnected, !isSwitchingDatabase, selectedTab == .diagram, !erdVM.isLoading,
+              let node = erdVM.diagram?.node(id: id), !node.isHidden else { return }
+
+        erdVM.selectNode(id)
+        showInspector = true
+        await selectObject(DBObject(schema: node.schema, name: node.name, type: .table))
     }
 
     /// Persists the current diagram view state for the active profile + schema.
@@ -500,6 +516,7 @@ struct CascadeDeleteBuilder {
             var updatedProfile = profile
             updatedProfile.database = name
             connectedProfile = updatedProfile
+            erdVM.clear()
             navigatorVM.connectedDatabase = name
             closeAllTabs()
 

@@ -54,6 +54,14 @@ enum A11yID {
         static let databaseMenu = "workspace.databaseMenu"
     }
 
+    enum Inspector {
+        static let objectSummary = "inspector.objectSummary"
+    }
+
+    enum Diagram {
+        static func table(_ qualifiedName: String) -> String { "diagram.table.\(qualifiedName)" }
+    }
+
     enum Navigator {
         static let list = "navigator.list"
         static let filter = "navigator.filter"

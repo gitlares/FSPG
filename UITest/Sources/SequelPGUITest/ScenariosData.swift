@@ -13,6 +13,45 @@ extension Scenarios {
 
     static var data: [Scenario] {
         [
+            Scenario(
+                name: "diagram-inspector",
+                summary: "table selection shares the inspector and highlights only direct connections",
+                setupSQL: [
+                    "DROP SCHEMA IF EXISTS diagram_ui CASCADE",
+                    "CREATE SCHEMA diagram_ui",
+                    "CREATE TABLE diagram_ui.customers (id integer PRIMARY KEY, name text)",
+                    "CREATE TABLE diagram_ui.orders (id integer PRIMARY KEY, customer_id integer REFERENCES diagram_ui.customers)",
+                    "CREATE TABLE diagram_ui.unrelated (id integer PRIMARY KEY)",
+                    "INSERT INTO diagram_ui.customers VALUES (1, 'Customer')",
+                    "INSERT INTO diagram_ui.orders VALUES (1, 1)",
+                ]
+            ) { ui in
+                let customer = A11yID.Diagram.table("diagram_ui.customers")
+                let order = A11yID.Diagram.table("diagram_ui.orders")
+                let unrelated = A11yID.Diagram.table("diagram_ui.unrelated")
+                try ui.step("navigator selection opens the matching diagram") {
+                    try ui.connect("PG18 scram")
+                    try ui.openObject(schema: "diagram_ui", name: "customers")
+                    try ui.mode("Diagram")
+                    try ui.expectContains(id: A11yID.Inspector.objectSummary, "customers")
+                    try ui.expect(Query(identifier: order, label: "related table", partial: true))
+                }
+                try ui.step("select a related table and keep the standard inspector") {
+                    try ui.press(id: order)
+                    try ui.expectContains(id: A11yID.Inspector.objectSummary, "orders")
+                    try ui.expectContains(id: A11yID.Inspector.objectSummary, "Columns")
+                    try ui.expect(Query(identifier: customer, label: "related table", partial: true))
+                    try ui.expect(ui.session.find(Query(identifier: unrelated, label: "related table", partial: true)).isEmpty,
+                                  "An unrelated table must remain neutral")
+                }
+                try ui.step("choose a table with no relations") {
+                    try ui.press(id: unrelated)
+                    try ui.expectContains(id: A11yID.Inspector.objectSummary, "unrelated")
+                    try ui.expect(ui.session.find(Query(identifier: customer, label: "related table", partial: true)).isEmpty,
+                                  "The prior relationship highlight must clear")
+                }
+            },
+
             Scenario(name: "browse-table", summary: "navigator → Structure, Content, Definition, Diagram") { ui in
                 try ui.step("connect") { try ui.connect("PG18 scram") }
                 try ui.step("open qa.people") { try ui.openObject(schema: "qa", name: "people") }

@@ -29,7 +29,7 @@ struct InspectorView: View {
                     Label("No Selection", systemImage: "info.circle")
                 } description: {
                     Text(appVM.selectedTab == .diagram
-                         ? "Select a connector to inspect the relationship."
+                         ? "Select a table or connector to see its details."
                          : "Select an object in the sidebar, or a row in a results grid, to inspect it.")
                 }
             } else {
@@ -124,6 +124,8 @@ struct InspectorView: View {
                 storageSummary(.object(database: appVM.navigatorVM.connectedDatabase, object: object))
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(A11yID.Inspector.objectSummary)
     }
 
     @ViewBuilder

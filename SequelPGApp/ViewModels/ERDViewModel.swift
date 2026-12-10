@@ -32,6 +32,16 @@ import Foundation
         selectedRelationship = nil
     }
 
+    /// Match the navigator's selection to a visible table in this diagram.
+    func selectTable(_ object: DBObject?) {
+        guard let object, object.type == .table else {
+            selectNode(nil)
+            return
+        }
+        let node = visibleNodes.first { $0.schema == object.schema && $0.name == object.name }
+        selectNode(node?.id)
+    }
+
     func selectRelationship(_ id: String) {
         selectedNodeID = nil
         selectedRelationship = diagram?.edges.first { $0.id == id }
@@ -55,6 +65,22 @@ import Foundation
         guard let diagram else { return [] }
         let visibleIDs = Set(visibleNodes.map(\.id))
         return diagram.edges.filter { visibleIDs.contains($0.sourceNodeID) && visibleIDs.contains($0.targetNodeID) }
+    }
+
+    /// Immediate neighbors of the selected table, limited to connectors on
+    /// the canvas. A self-reference highlights its line and keeps the table
+    /// itself in the selected state.
+    func highlightedConnections(in edges: [ERDEdge]) -> (edgeIDs: Set<String>, nodeIDs: Set<String>) {
+        guard let selectedNodeID else { return ([], []) }
+        var edgeIDs: Set<String> = []
+        var nodeIDs: Set<String> = []
+        for edge in edges where edge.sourceNodeID == selectedNodeID || edge.targetNodeID == selectedNodeID {
+            edgeIDs.insert(edge.id)
+            nodeIDs.insert(edge.sourceNodeID)
+            nodeIDs.insert(edge.targetNodeID)
+        }
+        nodeIDs.remove(selectedNodeID)
+        return (edgeIDs, nodeIDs)
     }
 
     var hasHiddenNodes: Bool {
@@ -82,6 +108,7 @@ import Foundation
     func clear() {
         diagram = nil
         selectedSchema = nil
+        isLoading = false
         selectNode(nil)
         errorMessage = nil
         scale = 1
