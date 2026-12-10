@@ -102,6 +102,7 @@
                     <div class="diagram-copy">
                         <h3>Follow the foreign key, <em class="accent-word">field to field.</em></h3>
                         <p>Trace <code>orders.customer_id</code> back to <code>customers.id</code>. FSPG draws the relationship between the exact columns, including each pair in a composite key.</p>
+                        <p>Select a table to see its row count, column count and disk usage in the inspector. Its incoming and outgoing foreign-key lines and related tables are highlighted in blue.</p>
                         <p>See one-to-one, one-to-many and optional links. In a many-to-many relationship, follow both foreign keys from the junction table.</p>
                         <a class="feature-link" href="#view-diagram">See the actual Diagram view ↗</a>
                     </div>
@@ -265,7 +266,7 @@
             <div class="feature-index">
                 <h3>More of the workspace</h3>
                 <dl>
-                    <div><dt>Browse &amp; edit</dt><dd>Page through 50, 100 or 200 rows, sort and select multiple rows, copy as PostgreSQL INSERT, or duplicate and delete rows. The resizable inspector shows row values and disk usage charts for databases, schemas and tables.</dd></div>
+                    <div><dt>Browse &amp; edit</dt><dd>Page through 50, 100 or 200 rows, sort and select multiple rows, copy as PostgreSQL INSERT, or duplicate and delete rows. Content keeps each tab’s row count and stays on the last loaded page if the next page is empty or fails. The resizable inspector shows row values and disk usage charts for databases, schemas and tables.</dd></div>
                     <div><dt>Structure &amp; Definition</dt><dd>Edit column types, lengths, defaults and nullability. Browse DDL, create indexes, manage triggers, and edit routines by signature. Inspect roles and memberships and grant or revoke privileges.</dd></div>
                     <div><dt>Query controls</dt><dd>Use native Find, line numbers, a configurable font and the SQL Function Library. See execution time, stop a running query, or set a statement timeout. Preview up to 2,000 rows or export the full result to CSV or JSON.</dd></div>
                     <div><dt>Native Mac workspace</dt><dd>Switch views with ⌘1–⌘5. Search the schema tree, refresh it separately from table rows, and use a fixed toolbar with resizable side panels. Light and Dark appearance follow the system accent.</dd></div>

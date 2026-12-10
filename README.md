@@ -132,6 +132,8 @@ Or use **Cmd+U** in Xcode.
 
 Open the **Diagram** view (⌘5) and choose a schema. Foreign-key connectors run between the referencing and referenced columns. Composite keys show each column pair. The diagram shows one-to-one and one-to-many relationships, including optional links, and recognizes foreign keys backed by an unconditional unique key.
 
+Select a table in the diagram to open the same inspector details you get from the navigator, including row count, column count, and storage breakdown. Its incoming and outgoing foreign-key connectors and directly related tables are highlighted in blue. Click a connector to inspect the foreign-key constraint, its columns, cardinality, and optionality.
+
 Arrange tables manually or use Auto Layout. Pinch with a trackpad or use Command-scroll to zoom around the pointer. Layouts are saved per schema, and the diagram can be exported as PNG, PDF or SVG.
 
 ## Comparing schemas
