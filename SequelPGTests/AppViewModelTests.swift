@@ -66,9 +66,14 @@ actor MockDatabaseClient: PostgresClientProtocol {
     var stubbedPrimaryKeys: [String] = ["id"]
     var shouldThrowOnGetPrimaryKeys = false
     var stubbedApproximateRowCount: Int64 = 42
+    private(set) var rowCountTables: [String] = []
     private var rowCountGate: AsyncStream<Void>?
+    private var onRowCountStarted: (@Sendable () -> Void)?
 
-    func holdRowCount(until gate: AsyncStream<Void>) { rowCountGate = gate }
+    func holdRowCount(until gate: AsyncStream<Void>, onStart: (@Sendable () -> Void)? = nil) {
+        rowCountGate = gate
+        onRowCountStarted = onStart
+    }
 
     var stubbedQueryResult = QueryResult(
         columns: ["id", "name"],
@@ -221,7 +226,11 @@ actor MockDatabaseClient: PostgresClientProtocol {
     func storageBreakdown(for _: NavigatorSelection) async throws -> StorageBreakdown? { nil }
 
     func getApproximateRowCount(schema: String, table: String) async throws -> Int64 {
+        rowCountTables.append(table)
         if let rowCountGate {
+            self.rowCountGate = nil
+            onRowCountStarted?()
+            onRowCountStarted = nil
             for await _ in rowCountGate { break }
             try Task.checkCancellation()
         }
@@ -871,7 +880,7 @@ final class AppViewModelTests: AppViewModelTestCase {
         XCTAssertEqual(invalid, "invalid")
     }
 
-    func testContentModeSharesAnInFlightFirstPage() async {
+    func testContentModeDoesNotStartASecondFirstPage() async {
         await makeConnectedVM()
         await vm.selectObject(DBObject(schema: "public", name: "users", type: .table))
         let (gate, continuation) = AsyncStream<Void>.makeStream()
@@ -881,6 +890,8 @@ final class AppViewModelTests: AppViewModelTestCase {
 
         vm.selectedTab = .content
         await fulfillment(of: [queryStarted], timeout: 2)
+        let firstQueryStarted = await mockDB.getAllRunQuerySQLs().contains { $0.hasPrefix("SELECT *") }
+        guard firstQueryStarted else { return } // The timed-out expectation already failed.
         await vm.loadInitialContentIfNeeded()
         let pageQueries = await mockDB.getAllRunQuerySQLs().filter { $0.hasPrefix("SELECT *") }
         XCTAssertEqual(pageQueries.count, 1)
@@ -894,6 +905,92 @@ final class AppViewModelTests: AppViewModelTestCase {
         continuation.finish()
         await fulfillment(of: [contentLoaded], timeout: 2)
         XCTAssertEqual(vm.tableVM.contentResult?.rowCount, 2)
+    }
+
+    func testBackgroundCountFinishesForInactiveTabWithoutRestartingOnReturn() async throws {
+        await makeConnectedVM()
+        let (gate, continuation) = AsyncStream<Void>.makeStream()
+        defer { continuation.finish() }
+        let started = expectation(description: "Users count started")
+        await mockDB.holdRowCount(until: gate) { started.fulfill() }
+
+        await vm.selectObject(DBObject(schema: "public", name: "users", type: .table))
+        let usersTab = try XCTUnwrap(vm.activeTabId)
+        await fulfillment(of: [started], timeout: 2)
+        await vm.selectObject(DBObject(schema: "public", name: "posts", type: .table))
+        vm.activateTab(usersTab)
+        XCTAssertNil(vm.tableVM.approximateRowCount)
+        let postsTab = try XCTUnwrap(vm.tabs.first { $0.id != usersTab }?.id)
+        vm.activateTab(postsTab)
+
+        continuation.finish()
+        let deadline = ContinuousClock.now + .seconds(2)
+        while vm.tabs.first(where: { $0.id == usersTab })?.approximateRowCount == nil, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(vm.tabs.first(where: { $0.id == usersTab })?.approximateRowCount, 42)
+        vm.activateTab(usersTab)
+        XCTAssertEqual(vm.tableVM.approximateRowCount, 42)
+        let calls = await mockDB.rowCountTables
+        XCTAssertEqual(calls.filter { $0 == "users" }, ["users"])
+    }
+
+    func testOpeningWithForeignKeyFilterKeepsItWhenColumnsFail() async {
+        await makeConnectedVM()
+        await mockDB.setShouldThrowOnGetColumns(true)
+        vm.selectedTab = .content
+        let target = DBObject(schema: "public", name: "users", type: .table)
+        await vm.openInNewTab(object: target, filters: [ContentFilter(column: "id", op: .equals, value: "42")])
+
+        let queries = await mockDB.getAllRunQuerySQLs().filter { $0.hasPrefix("SELECT *") }
+        XCTAssertEqual(queries.count, 1)
+        let filterSQL = vm.tableVM.activeFilterSQL
+        XCTAssertNotNil(filterSQL)
+        XCTAssertTrue(queries.first?.contains("WHERE \(filterSQL ?? "") LIMIT") == true)
+        XCTAssertTrue(queries.first?.contains("\"id\"") == true)
+        XCTAssertTrue(queries.first?.contains("42") == true)
+        XCTAssertNotNil(vm.errorMessage)
+    }
+
+    func testNextPageKeepsLastLoadedPageAfterRepeatedClickAndFailure() async throws {
+        await makeConnectedVM()
+        let (gate, continuation) = AsyncStream<Void>.makeStream()
+        defer { continuation.finish() }
+        await mockDB.holdRowCount(until: gate)
+        vm.tableVM.pageSize = 2
+        vm.selectedTab = .content
+        await vm.selectObject(DBObject(schema: "public", name: "users", type: .table))
+        let original = try XCTUnwrap(vm.tableVM.contentResult)
+        XCTAssertEqual(vm.tableVM.totalPages, 2)
+        await mockDB.setRunQueryHandler { _ in throw AppError.queryFailed("page failed") }
+
+        vm.navigateContentPage(to: 1)
+        XCTAssertTrue(vm.tableVM.isLoadingContent)
+        vm.navigateContentPage(to: 1)
+        vm.navigateContentPage(to: 2)
+        try await waitForContentPageToFinish()
+        XCTAssertEqual(vm.tableVM.currentPage, 0)
+        XCTAssertEqual(vm.tableVM.contentResult?.revision, original.revision)
+        let pageQueries = await mockDB.getAllRunQuerySQLs().filter { $0.hasPrefix("SELECT *") }
+        XCTAssertEqual(pageQueries.count, 2)
+        XCTAssertTrue(pageQueries.last?.hasSuffix("LIMIT 2 OFFSET 2") == true)
+
+        await mockDB.setRunQueryHandler { _ in
+            QueryResult(columns: ["id"], rows: [], executionTime: 0, rowsAffected: nil, isTruncated: false)
+        }
+        vm.navigateContentPage(to: 1)
+        try await waitForContentPageToFinish()
+        XCTAssertEqual(vm.tableVM.currentPage, 0)
+        XCTAssertEqual(vm.tableVM.contentResult?.revision, original.revision)
+        XCTAssertEqual(vm.tableVM.totalPages, 1)
+    }
+
+    private func waitForContentPageToFinish() async throws {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while vm.tableVM.isLoadingContent, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(vm.tableVM.isLoadingContent)
     }
 
     func testSelectObjectDoesNotLoadContentWhenStructureTabActive() async {

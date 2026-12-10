@@ -62,6 +62,18 @@ final class TableViewModelTests: XCTestCase {
     // Tests the pagination calculation: ceil(approximateRowCount / pageSize), minimum 1.
     // Special case: returns 0 when pageSize is 0 (guard clause).
 
+    func testUnknownCountUsesTheLoadedPageAndStopsAtTheDiscoveredEnd() {
+        sut.approximateRowCount = nil
+        sut.currentPage = 2
+        sut.pageSize = 2
+        sut.setContentResult(makeQueryResult(columns: ["id"], rowCount: 2))
+        XCTAssertEqual(sut.rowCountLabel, "— rows")
+        XCTAssertEqual(sut.totalPages, 4)
+
+        sut.contentPageLimitReached = true
+        XCTAssertEqual(sut.totalPages, 3)
+    }
+
     func testTotalPagesReturnsOneWhenRowCountIsZero() {
         sut.approximateRowCount = 0
         sut.pageSize = 50

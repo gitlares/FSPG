@@ -78,6 +78,7 @@ enum FilterOperator: String, CaseIterable {
     var contentResult: QueryResult?
     var isLoadingContent = false
     var currentPage = 0
+    var contentPageLimitReached = false
     var pageSize = 50
     var approximateRowCount: Int64? = 0
     var selectedObjectName: String?
@@ -103,10 +104,11 @@ enum FilterOperator: String, CaseIterable {
 
     var totalPages: Int {
         guard pageSize > 0 else { return 0 }
+        if contentPageLimitReached { return currentPage + 1 }
         guard let approximateRowCount else {
             return currentPage + (contentResult?.rowCount == pageSize ? 2 : 1)
         }
-        return max(1, Int(ceil(Double(approximateRowCount) / Double(pageSize))))
+        return max(currentPage + 1, Int(ceil(Double(approximateRowCount) / Double(pageSize))))
     }
 
     var rowCountLabel: String {
@@ -143,6 +145,7 @@ enum FilterOperator: String, CaseIterable {
         contentResult = defaults.contentResult
         isLoadingContent = defaults.isLoadingContent
         currentPage = defaults.currentPage
+        contentPageLimitReached = false
         approximateRowCount = defaults.approximateRowCount
         selectedObjectName = defaults.selectedObjectName
         selectedObjectColumnCount = defaults.selectedObjectColumnCount

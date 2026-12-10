@@ -2,6 +2,12 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
+## Unreleased
+
+- Keep each Content tab's row count while you switch tabs. Cap the fallback exact count at 10 seconds.
+- Preserve foreign-key filters when column metadata fails to load.
+- Keep Content on the last loaded page if the next page is empty or fails. Ignore repeated clicks while a page is loading.
+
 ## 0.1.0-beta.5 · Build 48
 
 ### Storage inspector
