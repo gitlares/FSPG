@@ -248,11 +248,26 @@ struct CascadeDeleteBuilder {
     /// first available). Cheap and idempotent — safe to call when the tab opens.
     func refreshDiagramSchemas() async {
         guard let profile = connectedProfile else { return }
-        let schemas = (try? await dbClient.listSchemas()) ?? []
+        let schemas: [String]
+        if navigatorVM.hasSchemasLoaded(for: profile.database) {
+            schemas = navigatorVM.schemas(for: profile.database)
+        } else {
+            schemas = (try? await dbClient.listSchemas()) ?? []
+        }
         guard !Task.isCancelled, connectedProfile == profile else { return }
+        setDiagramSchemas(schemas)
+    }
+
+    func setDiagramSchemas(_ schemas: [String]) {
         erdVM.availableSchemas = schemas
-        if erdVM.selectedSchema == nil || !(schemas.contains(erdVM.selectedSchema ?? "")) {
-            erdVM.selectedSchema = navigatorVM.selectedObject?.schema ?? schemas.first
+        guard !schemas.contains(erdVM.selectedSchema ?? "") else { return }
+        if case let .schema(database, name) = navigatorVM.inspectedContainer,
+           database == navigatorVM.connectedDatabase, schemas.contains(name) {
+            erdVM.selectedSchema = name
+        } else if let schema = navigatorVM.selectedObject?.schema, schemas.contains(schema) {
+            erdVM.selectedSchema = schema
+        } else {
+            erdVM.selectedSchema = schemas.first
         }
     }
 
@@ -260,47 +275,70 @@ struct CascadeDeleteBuilder {
     /// applies auto-layout, and pushes it into `erdVM`. Sole `dbClient` caller for
     /// the ERD, mirroring how `selectObject` drives `tableVM`.
     func loadDiagram(schema: String) async {
-        guard isConnected, let profile = connectedProfile else { return }
+        guard !Task.isCancelled, isConnected, let profile = connectedProfile else { return }
         erdVM.selectedSchema = schema
+        let loadID = UUID()
+        diagramLoadID = loadID
+        defer {
+            if diagramLoadID == loadID {
+                erdVM.isLoading = false
+                diagramLoadID = nil
+            }
+        }
         erdVM.isLoading = true
         erdVM.errorMessage = nil
+        if erdVM.diagram?.schema != schema {
+            saveDiagramLayout()
+            erdVM.clearDiagram()
+        }
         do {
             let tables = try await dbClient.listTables(schema: schema)
-            let foreignKeys = try await dbClient.listForeignKeys(schema: schema)
-
+            try Task.checkCancellation()
+            async let foreignKeys = tables.isEmpty ? [] : dbClient.listForeignKeys(schema: schema)
             let columnsByTable = try await dbClient.getDiagramColumns(schema: schema, tables: tables.map(\.name))
-            guard connectedProfile == profile, erdVM.selectedSchema == schema else { return }
-
-            var diagram = ERDDiagram.build(
-                schema: schema,
-                tables: tables,
-                columnsByTable: columnsByTable,
-                foreignKeys: foreignKeys
-            )
+            let constraints = try await foreignKeys
+            guard !Task.isCancelled, diagramLoadID == loadID,
+                  connectedProfile == profile, erdVM.selectedSchema == schema else { return }
             let saved = erdLayoutStore.load(profileID: profile.id, schema: schema)
             let layout = saved.flatMap { $0.isReadable && $0.positionsAreReasonable ? $0 : nil }
-            // A layout with positions for every table can be restored directly.
-            // Seed any new tables before restoring the saved arrangement.
-            if layout == nil || diagram.nodes.contains(where: { layout?.positions[$0.id] == nil }) {
-                let positions = ERDLayoutEngine.layout(nodes: diagram.nodes, edges: diagram.edges)
-                for index in diagram.nodes.indices {
-                    diagram.nodes[index].position = positions[diagram.nodes[index].id] ?? .zero
+            let preparation = Task.detached(priority: .userInitiated) {
+                var diagram = ERDDiagram.build(
+                    schema: schema, tables: tables, columnsByTable: columnsByTable, foreignKeys: constraints
+                )
+                try Task.checkCancellation()
+                // Seed new tables before restoring the saved arrangement.
+                if diagram.nodes.contains(where: { layout?.positions[$0.id] == nil }) {
+                    let positions = ERDLayoutEngine.layout(nodes: diagram.nodes, edges: diagram.edges)
+                    for index in diagram.nodes.indices {
+                        diagram.nodes[index].position = positions[diagram.nodes[index].id] ?? .zero
+                    }
                 }
+                if let layout { diagram.apply(layout: layout) }
+                try Task.checkCancellation()
+                let routes = ERDRouter.routes(nodes: diagram.nodes.filter { !$0.isHidden }, edges: diagram.edges)
+                return (diagram, routes)
+            }
+            let (diagram, routes) = try await withTaskCancellationHandler {
+                try await preparation.value
+            } onCancel: {
+                preparation.cancel()
             }
 
-            erdVM.setDiagram(diagram, restoring: layout)
-            erdVM.selectTable(navigatorVM.selectedObject)
+            guard !Task.isCancelled, diagramLoadID == loadID,
+                  connectedProfile == profile, erdVM.selectedSchema == schema else { return }
+            erdVM.setDiagram(diagram, routes: routes)
+            if navigatorVM.inspectedContainer == nil { erdVM.selectTable(navigatorVM.selectedObject) }
             // Always frame the whole diagram (no-op until the canvas reports its
             // size, after which the canvas fits it on appear).
             erdVM.fitToViewport()
             erdVM.errorMessage = nil
             Log.ui.info("UI: loaded ERD for schema \(schema, privacy: .public) (\(diagram.nodes.count) tables)")
         } catch {
-            guard connectedProfile == profile, erdVM.selectedSchema == schema else { return }
+            guard !Task.isCancelled, diagramLoadID == loadID,
+                  connectedProfile == profile, erdVM.selectedSchema == schema else { return }
             erdVM.errorMessage = error.localizedDescription
             Log.ui.error("UI: ERD load failed - \(error.localizedDescription, privacy: .public)")
         }
-        erdVM.isLoading = false
     }
 
     /// Use the same object-selection path as the navigator so the inspector
@@ -319,8 +357,7 @@ struct CascadeDeleteBuilder {
     /// changes the viewport. A no-op when nothing is loaded.
     func saveDiagramLayout() {
         guard let profileID = connectedProfile?.id,
-              let schema = erdVM.selectedSchema,
-              erdVM.diagram != nil
+              let schema = erdVM.diagram?.schema
         else {
             return
         }
@@ -406,6 +443,7 @@ struct CascadeDeleteBuilder {
     /// Persists per-schema ERD layouts to disk. Owned here so Views never touch
     /// storage directly, matching the rule that AppViewModel coordinates I/O.
     @ObservationIgnored private let erdLayoutStore = ERDLayoutStore()
+    @ObservationIgnored private var diagramLoadID: UUID?
 
     // While a database switch is in flight the connection pool is torn down
     // and rebuilt; concurrent callers that try to reuse `dbClient` during that

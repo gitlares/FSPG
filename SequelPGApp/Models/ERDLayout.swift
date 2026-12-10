@@ -8,7 +8,7 @@ import Foundation
 /// `schemaVersion` is bumped if the on-disk shape changes; loaders treat an
 /// unknown future version as "no saved layout" rather than crashing, and the
 /// fields are all defaulted so older files decode forward cleanly.
-struct ERDLayout: Codable, Equatable {
+struct ERDLayout: Codable, Equatable, Sendable {
     /// Current on-disk format version. Phase 2 may grow this struct.
     static let currentVersion = 1
 

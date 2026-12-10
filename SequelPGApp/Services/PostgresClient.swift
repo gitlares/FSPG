@@ -1521,15 +1521,11 @@ actor DatabaseClient: PostgresClientProtocol {
                    cols.data_type, cols.is_nullable, cols.column_default,
                    cols.character_maximum_length, cols.udt_name, cols.numeric_precision,
                    cols.numeric_scale, cols.is_identity, cols.identity_generation, cols.is_generated,
-                   EXISTS (
-                       SELECT 1
-                       FROM pg_constraint pk
-                       JOIN pg_attribute a ON a.attrelid = pk.conrelid AND a.attnum = ANY(pk.conkey)
-                       WHERE pk.conrelid = rel.oid AND pk.contype = 'p' AND a.attname = cols.column_name
-                   ) AS is_primary
+                   COALESCE(cols.ordinal_position = ANY(pk.conkey), false) AS is_primary
             FROM information_schema.columns cols
             JOIN pg_namespace ns ON ns.nspname = cols.table_schema
             JOIN pg_class rel ON rel.relnamespace = ns.oid AND rel.relname = cols.table_name
+            LEFT JOIN pg_constraint pk ON pk.conrelid = rel.oid AND pk.contype = 'p'
             WHERE cols.table_schema = \(schema) AND cols.table_name::text = ANY(\(tables)::text[])
             ORDER BY cols.table_name, cols.ordinal_position
             """

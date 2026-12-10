@@ -10,7 +10,7 @@ enum ERDCardinality: String, Equatable, Sendable {
 /// A single column rendered inside a table node. Derived from `ColumnInfo`
 /// plus foreign-key participation. This is display state for the diagram — it
 /// is the editable source of truth that Phase 2 (DDL editing) will mutate.
-struct ERDColumn: Identifiable, Equatable {
+struct ERDColumn: Identifiable, Equatable, Sendable {
     /// Column name — unique within a table, so it doubles as the identity.
     let id: String
     let name: String
@@ -33,7 +33,7 @@ struct ERDColumn: Identifiable, Equatable {
 /// A table drawn as a card on the canvas. `position` is the top-left origin in
 /// diagram (un-zoomed) coordinates; `isCollapsed`/`isHidden` are user view
 /// toggles. Layout and view state persist via `ERDLayout`.
-struct ERDNode: Identifiable, Equatable {
+struct ERDNode: Identifiable, Equatable, Sendable {
     /// `schema.table`, qualified so it is unique and matches edge endpoints.
     let id: String
     let schema: String
@@ -63,7 +63,7 @@ struct ERDNode: Identifiable, Equatable {
 
 /// A foreign-key relationship between two nodes. `source` is the referencing
 /// (child) table, `target` is the referenced (parent) table.
-struct ERDEdge: Identifiable, Equatable {
+struct ERDEdge: Identifiable, Equatable, Sendable {
     /// Constraint identity (`schema.table.constraint`).
     let id: String
     let constraintName: String
@@ -83,7 +83,7 @@ struct ERDEdge: Identifiable, Equatable {
 /// The whole diagram for one schema: the editable graph of table nodes and the
 /// foreign-key edges between them. Viewport state (zoom/pan) lives on the view
 /// model, not here, so the diagram stays a pure content model.
-struct ERDDiagram: Equatable {
+struct ERDDiagram: Equatable, Sendable {
     let schema: String
     var nodes: [ERDNode]
     var edges: [ERDEdge]
@@ -96,6 +96,16 @@ struct ERDDiagram: Equatable {
 
     func node(id: String) -> ERDNode? {
         nodes.first { $0.id == id }
+    }
+
+    mutating func apply(layout: ERDLayout) {
+        guard layout.isReadable else { return }
+        for index in nodes.indices {
+            let id = nodes[index].id
+            if let position = layout.positions[id] { nodes[index].position = position }
+            nodes[index].isCollapsed = layout.collapsed.contains(id)
+            nodes[index].isHidden = layout.hidden.contains(id)
+        }
     }
 }
 

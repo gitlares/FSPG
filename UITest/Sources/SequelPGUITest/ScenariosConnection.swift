@@ -115,6 +115,8 @@ extension Scenarios {
                 try ui.step("all saved connections listed") {
                     let list = try ui.expect(id: A11yID.StartPage.connectionList)
                     try ui.session.waitUntil("4 rows") { list.rows.count == 4 }
+                    let filter = try ui.expect(id: A11yID.StartPage.filter)
+                    try ui.expect(filter.frame.maxY <= list.frame.minY, "Filter should sit above the saved connections")
                 }
                 try ui.step("toggle the sidebar without moving the toolbar or rebuilding the form") {
                     let sidebar = A11yID.StartPage.sidebar

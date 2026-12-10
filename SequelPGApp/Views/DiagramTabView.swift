@@ -13,11 +13,25 @@ struct DiagramTabView: View {
             toolbar
             Divider()
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onChange(of: appVM.navigatorVM.selectedObject) { _, object in
+            if let object, appVM.navigatorVM.inspectedContainer == nil {
+                erdVM.selectedSchema = object.schema
+            }
             erdVM.selectTable(object)
         }
-        .task(id: appVM.navigatorVM.connectedDatabase) { await initialLoad() }
+        .onChange(of: appVM.navigatorVM.inspectedContainer) { _, selection in
+            guard case let .schema(database, name) = selection,
+                  database == appVM.navigatorVM.connectedDatabase else { return }
+            erdVM.selectedSchema = name
+            erdVM.selectNode(nil)
+        }
+        .onChange(of: appVM.navigatorVM.schemas(for: appVM.navigatorVM.connectedDatabase)) { _, schemas in
+            appVM.setDiagramSchemas(schemas)
+        }
+        .task(id: appVM.navigatorVM.connectedDatabase) { await appVM.refreshDiagramSchemas() }
+        .task(id: erdVM.selectedSchema) { await loadSelectedSchema() }
         .sheet(isPresented: $showExportSheet) {
             ERDExportSheet()
                 .environment(erdVM)
@@ -100,7 +114,8 @@ struct DiagramTabView: View {
         }
         .labelsHidden()
         .frame(width: width)
-        .disabled(erdVM.isLoading || erdVM.availableSchemas.isEmpty)
+        .accessibilityIdentifier(A11yID.Diagram.schemaPicker)
+        .disabled(erdVM.availableSchemas.isEmpty)
     }
 
     private var autoLayoutButton: some View {
@@ -192,7 +207,8 @@ struct DiagramTabView: View {
             }
         } else if erdVM.diagram == nil || erdVM.visibleNodes.isEmpty {
             ContentUnavailableView {
-                Label(erdVM.hasHiddenNodes ? "All Tables Hidden" : "Nothing to Diagram", systemImage: "point.3.connected.trianglepath.dotted")
+                Label(erdVM.hasHiddenNodes ? "All Tables Hidden" : "No Tables to Diagram",
+                      systemImage: "point.3.connected.trianglepath.dotted")
             } description: {
                 Text(emptyMessage)
             } actions: {
@@ -210,7 +226,8 @@ struct DiagramTabView: View {
 
     private var emptyMessage: String {
         if erdVM.hasHiddenNodes { return "All tables are hidden." }
-        return "This schema has no tables to diagram."
+        if let schema = erdVM.selectedSchema { return "The \(schema) schema has no tables. Choose another schema to view its diagram." }
+        return "Choose a schema to view its diagram."
     }
 
     private func centered(@ViewBuilder _ inner: () -> some View) -> some View {
@@ -224,29 +241,33 @@ struct DiagramTabView: View {
     private var schemaSelection: Binding<String?> {
         Binding(
             get: { erdVM.selectedSchema },
-            set: { newValue in
-                guard let schema = newValue else { return }
+            set: { schema in
+                guard schema != erdVM.selectedSchema else { return }
+                appVM.navigatorVM.inspectedContainer = nil
                 erdVM.selectedSchema = schema
-                Task { await appVM.loadDiagram(schema: schema) }
             }
         )
     }
 
-    private func initialLoad() async {
-        await appVM.refreshDiagramSchemas()
-        guard !Task.isCancelled else { return }
-        // Load when nothing is shown yet, or when the loaded diagram is for a
-        // different schema than the one now selected (e.g. after reconnecting).
-        if let schema = erdVM.selectedSchema, erdVM.diagram?.schema != schema {
+    private func loadSelectedSchema() async {
+        guard let schema = erdVM.selectedSchema else {
+            appVM.saveDiagramLayout()
+            erdVM.clearDiagram()
+            return
+        }
+        if erdVM.diagram?.schema != schema || erdVM.errorMessage != nil {
             await appVM.loadDiagram(schema: schema)
-        } else if erdVM.selectedRelationship == nil {
+        } else if erdVM.selectedRelationship == nil, appVM.navigatorVM.inspectedContainer == nil {
             erdVM.selectTable(appVM.navigatorVM.selectedObject)
         }
     }
 
     private func reload() {
         guard let schema = erdVM.selectedSchema else { return }
-        Task { await appVM.loadDiagram(schema: schema) }
+        Task {
+            guard erdVM.selectedSchema == schema else { return }
+            await appVM.loadDiagram(schema: schema)
+        }
     }
 
     private func applyAutoLayout() {

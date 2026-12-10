@@ -282,9 +282,17 @@ enum ERDGeometry {
 
     /// One routed relationship: the ordered waypoints (first = child border,
     /// last = parent border) and a stroked path with rounded corners.
-    struct Route {
+    struct Route: @unchecked Sendable {
         let points: [CGPoint]
+        // Rounded paths are immutable copies of the paths used to build them.
         let path: CGPath
+        let bounds: CGRect
+
+        init(points: [CGPoint], path: CGPath) {
+            self.points = points
+            self.path = path
+            bounds = path.boundingBoxOfPath.insetBy(dx: -1, dy: -1)
+        }
     }
 
     /// A node's frame (top-left origin + rendered size) in diagram coordinates.
@@ -335,7 +343,7 @@ enum ERDGeometry {
         path.move(to: first)
         guard points.count > 2 else {
             for point in points.dropFirst() { path.addLine(to: point) }
-            return path
+            return path.copy() ?? path
         }
         for index in 1 ..< (points.count - 1) {
             let previous = points[index - 1]
@@ -345,7 +353,7 @@ enum ERDGeometry {
             path.addArc(tangent1End: corner, tangent2End: next, radius: min(radius, limit))
         }
         path.addLine(to: points[points.count - 1])
-        return path
+        return path.copy() ?? path
     }
 
     /// Total drawable size needed to contain every node frame, plus a margin.

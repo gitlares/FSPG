@@ -63,7 +63,9 @@ import Foundation
     /// Edges whose endpoints are both visible.
     var visibleEdges: [ERDEdge] {
         guard let diagram else { return [] }
-        let visibleIDs = Set(visibleNodes.map(\.id))
+        let nodes = visibleNodes
+        guard nodes.count != diagram.nodes.count else { return diagram.edges }
+        let visibleIDs = Set(nodes.map(\.id))
         return diagram.edges.filter { visibleIDs.contains($0.sourceNodeID) && visibleIDs.contains($0.targetNodeID) }
     }
 
@@ -91,29 +93,34 @@ import Foundation
 
     /// Replaces the diagram, resetting transient selection but preserving the
     /// caller-provided node positions (auto-layout or restored layout).
-    func setDiagram(_ diagram: ERDDiagram, restoring layout: ERDLayout? = nil) {
+    func setDiagram(_ diagram: ERDDiagram, routes: [String: [ERDGeometry.Route]]? = nil) {
         self.diagram = diagram
         selectNode(nil)
         // Reset the viewport so a newly loaded schema doesn't inherit a stale
         // pan/zoom from the previously viewed one (which can push it off-screen).
         scale = 1
         offset = .zero
-        if let layout, layout.isReadable {
-            apply(layout: layout)
+        if let routes {
+            self.routes = routes
         } else {
             recomputeRoutes()
         }
     }
 
-    func clear() {
+    func clearDiagram() {
         diagram = nil
+        selectNode(nil)
+        routes = [:]
+    }
+
+    func clear() {
+        clearDiagram()
+        availableSchemas = []
         selectedSchema = nil
         isLoading = false
-        selectNode(nil)
         errorMessage = nil
         scale = 1
         offset = .zero
-        routes = [:]
     }
 
     /// Rebuilds the cached edge routes from the current visible geometry. Call
@@ -231,14 +238,7 @@ import Foundation
     /// node id. Nodes absent from the layout keep their freshly-computed values.
     func apply(layout: ERDLayout) {
         guard layout.isReadable, diagram != nil else { return }
-        for index in diagram!.nodes.indices {
-            let id = diagram!.nodes[index].id
-            if let position = layout.positions[id] {
-                diagram!.nodes[index].position = position
-            }
-            diagram!.nodes[index].isCollapsed = layout.collapsed.contains(id)
-            diagram!.nodes[index].isHidden = layout.hidden.contains(id)
-        }
+        diagram?.apply(layout: layout)
         // Intentionally does NOT restore scale/offset: the viewport is reframed
         // (fit-to-window) on every open, so a stale saved pan/zoom can't push the
         // diagram off-screen. Only the node arrangement is persisted/restored.

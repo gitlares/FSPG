@@ -82,6 +82,15 @@ struct StartPageView: View {
     private var connectionList: some View {
         @Bindable var connectionListVM = connectionListVM
         return VStack(spacing: 0) {
+            SearchField(text: $connectionListVM.filterText, prompt: "Filter")
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier(A11yID.StartPage.filter)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(.bar)
+
+            Divider()
+
             List(connectionListVM.filteredProfiles, selection: $connectionListVM.selectedProfileId) { profile in
                 Label {
                     VStack(alignment: .leading, spacing: 1) {
@@ -135,8 +144,8 @@ struct StartPageView: View {
             Divider()
 
             HStack(spacing: 6) {
-                SearchField(text: $connectionListVM.filterText, prompt: "Filter")
-                    .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
+
                 Button {
                     createNewProfile()
                 } label: {

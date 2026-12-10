@@ -8,6 +8,7 @@ import Foundation
 enum A11yID {
     enum StartPage {
         static let sidebar = "startPage.sidebar"
+        static let filter = "startPage.filter"
         static let connectionList = "startPage.connectionList"
         static let addConnection = "startPage.addConnection"
         static let deleteConnection = "startPage.deleteConnection"
@@ -59,6 +60,7 @@ enum A11yID {
     }
 
     enum Diagram {
+        static let schemaPicker = "diagram.schemaPicker"
         static func table(_ qualifiedName: String) -> String { "diagram.table.\(qualifiedName)" }
     }
 

@@ -17,25 +17,29 @@ enum ERDRouter {
     private static let turnPenalty: CGFloat = 60
     /// Cost added per already-routed line a candidate segment would cross.
     private static let crossingPenalty: CGFloat = 200
+    /// Shared limit on the obstacle and crossing checks for one diagram.
+    private static let routingBudget = 2_000_000
 
     /// Routes each pair in a foreign key. The routes share the constraint ID
     /// so hovering any pair can highlight the entire relationship.
     static func routes(nodes: [ERDNode], edges: [ERDEdge], avoidingObstacles: Bool = true) -> [String: [ERDGeometry.Route]] {
         let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
         let frames = nodesByID.mapValues(ERDGeometry.frame(for:))
-        let obstacles = nodes.map(ERDGeometry.frame(for:))
-        let connections = edges
-            .sorted { lhs, rhs in
+        let mayRouteAroundObstacles = avoidingObstacles && nodes.count <= 96 && edges.count <= 180
+        let orderedEdges = mayRouteAroundObstacles
+            ? edges.sorted { lhs, rhs in
                 let dl = centerDistance(lhs, frames)
                 let dr = centerDistance(rhs, frames)
                 return dl == dr ? lhs.id < rhs.id : dl < dr
             }
-            .flatMap { attachments(for: $0, nodes: nodesByID, frames: frames) }
+            : edges
+        let connections = orderedEdges.flatMap { attachments(for: $0, nodes: nodesByID, frames: frames) }
         guard !connections.isEmpty else { return [:] }
 
         // Dense diagrams use direct connectors to bound routing cost. Both
         // modes retain the same column attachments and relationship labels.
-        let useObstacleRouting = avoidingObstacles && nodes.count <= 96 && connections.count <= 180
+        let useObstacleRouting = mayRouteAroundObstacles && connections.count <= 180
+        let obstacles = useObstacleRouting ? nodes.map(ERDGeometry.frame(for:)) : []
         var xs: [CGFloat] = []
         var ys: [CGFloat] = []
         if useObstacleRouting {
@@ -55,11 +59,14 @@ enum ERDRouter {
 
         var result: [String: [ERDGeometry.Route]] = [:]
         var used: [(CGPoint, CGPoint)] = []
+        var remainingChecks = routingBudget
         for connection in connections {
+            if Task.isCancelled { break }
             let source = connection.source
             let target = connection.target
-            let interior = useObstacleRouting && source.stub != target.stub ? astar(
-                from: source.stub, to: target.stub, xs: xs, ys: ys, obstacles: obstacles, used: used
+            let interior = useObstacleRouting && remainingChecks > 0 && source.stub != target.stub ? astar(
+                from: source.stub, to: target.stub, xs: xs, ys: ys, obstacles: obstacles, used: used,
+                remainingChecks: &remainingChecks
             ) : nil
             let points = simplify([source.attach] + (interior ?? directInterior(connection)) + [target.attach])
             let route = ERDGeometry.Route(
@@ -67,7 +74,7 @@ enum ERDRouter {
                 path: ERDGeometry.roundedPath(points, radius: ERDMetrics.edgeCornerRadius)
             )
             result[connection.edgeID, default: []].append(route)
-            if useObstacleRouting {
+            if useObstacleRouting && remainingChecks > 0 {
                 used.append(contentsOf: zip(points, points.dropFirst()))
             }
         }
@@ -171,7 +178,8 @@ enum ERDRouter {
         xs: [CGFloat],
         ys: [CGFloat],
         obstacles: [CGRect],
-        used: [(CGPoint, CGPoint)]
+        used: [(CGPoint, CGPoint)],
+        remainingChecks: inout Int
     ) -> [CGPoint]? {
         guard
             let startI = index(of: start.x, in: xs), let startJ = index(of: start.y, in: ys),
@@ -190,6 +198,9 @@ enum ERDRouter {
         var cameFrom: [Int: Int] = [:]
         var heap = MinHeap()
         var counter = 0
+        // Each expanded cell can check four neighbors against the obstacles
+        // and segments routed so far. Reserve that work before expanding.
+        let checksPerCell = 4 * (obstacles.count + used.count)
 
         let startKey = key(startI, startJ, 0)
         gScore[startKey] = 0
@@ -206,6 +217,11 @@ enum ERDRouter {
             let currentKey = key(current.i, current.j, current.dir)
             // Skip stale heap entries.
             if let best = gScore[currentKey], best < current.g { continue }
+            guard remainingChecks >= checksPerCell, !Task.isCancelled else {
+                remainingChecks = 0
+                return nil
+            }
+            remainingChecks -= checksPerCell
 
             let neighbors = [(current.i - 1, current.j), (current.i + 1, current.j),
                              (current.i, current.j - 1), (current.i, current.j + 1)]

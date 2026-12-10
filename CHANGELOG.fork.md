@@ -15,6 +15,12 @@ Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For 
 - Preserve foreign-key filters when column metadata fails to load.
 - Keep the last loaded page visible when the next page is empty or the query fails. Ignore repeated navigation clicks while a page is loading.
 
+### Beta 6 follow-up fixes
+
+- Keep the diagram in sync when you select a schema or a table in the navigator. Keep the schema picker at the top when there are no tables to show.
+- Show tables before animating relationship lines. Dense diagrams draw only the visible area and use a short sweep. Reduce Motion shows the lines immediately.
+- Place the connection filter above the saved connections in the start window.
+
 ## 0.1.0-beta.5 · Build 48
 
 ### Storage inspector

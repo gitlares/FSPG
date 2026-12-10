@@ -24,7 +24,8 @@ struct InspectorView: View {
                 }
             } else if appVM.selectedTab == .diagram, let relationship = appVM.erdVM.selectedRelationship {
                 RelationshipInspector(relationship: relationship)
-            } else if tableVM.selectedObjectName == nil, tableVM.selectedRowData == nil {
+            } else if (appVM.selectedTab == .diagram && appVM.erdVM.selectedNodeID == nil)
+                        || (tableVM.selectedObjectName == nil && tableVM.selectedRowData == nil) {
                 ContentUnavailableView {
                     Label("No Selection", systemImage: "info.circle")
                 } description: {

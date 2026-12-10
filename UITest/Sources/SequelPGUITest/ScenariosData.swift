@@ -24,6 +24,12 @@ extension Scenarios {
                     "CREATE TABLE diagram_ui.unrelated (id integer PRIMARY KEY)",
                     "INSERT INTO diagram_ui.customers VALUES (1, 'Customer')",
                     "INSERT INTO diagram_ui.orders VALUES (1, 1)",
+                    "DROP SCHEMA IF EXISTS diagram_ui_other CASCADE",
+                    "CREATE SCHEMA diagram_ui_other",
+                    "CREATE TABLE diagram_ui_other.events (id integer PRIMARY KEY)",
+                    "DROP SCHEMA IF EXISTS diagram_ui_empty CASCADE",
+                    "CREATE SCHEMA diagram_ui_empty",
+                    "CREATE VIEW diagram_ui_empty.summary AS SELECT 1 AS id",
                 ]
             ) { ui in
                 let customer = A11yID.Diagram.table("diagram_ui.customers")
@@ -49,6 +55,24 @@ extension Scenarios {
                     try ui.expectContains(id: A11yID.Inspector.objectSummary, "unrelated")
                     try ui.expect(ui.session.find(Query(identifier: customer, label: "related table", partial: true)).isEmpty,
                                   "The prior relationship highlight must clear")
+                }
+                try ui.step("switch schemas from the navigator while Diagram stays open") {
+                    let event = A11yID.Diagram.table("diagram_ui_other.events")
+                    try ui.fill(id: A11yID.Navigator.filter, "")
+                    try ui.selectSchema("diagram_ui_other")
+                    try ui.expect(id: event)
+                    try ui.expectGone(.id(customer))
+                    try ui.openObject(schema: "diagram_ui", name: "customers")
+                    try ui.expect(Query(identifier: order, label: "related table", partial: true))
+                    try ui.expectGone(.id(event))
+                }
+                try ui.step("keep the diagram toolbar at the top when a schema has no tables") {
+                    try ui.fill(id: A11yID.Navigator.filter, "")
+                    try ui.selectSchema("diagram_ui_empty")
+                    try ui.expect(.text("No Tables to Diagram"))
+                    let picker = try ui.expect(id: A11yID.Diagram.schemaPicker)
+                    let filter = try ui.expect(id: A11yID.Navigator.filter)
+                    try ui.expect(picker.frame.minY - filter.frame.minY < 80, "Diagram toolbar should stay near the top")
                 }
             },
 

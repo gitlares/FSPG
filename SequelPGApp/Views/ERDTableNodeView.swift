@@ -9,6 +9,7 @@ struct ERDTableNodeView: View {
     let node: ERDNode
     var isSelected: Bool = false
     var isRelated: Bool = false
+    var showsColumns = true
     var onSelect: (() -> Void)?
 
     private var outline: Color {
@@ -21,7 +22,7 @@ struct ERDTableNodeView: View {
             accessibleHeader
             if !node.isCollapsed {
                 Rectangle().fill(Theme.line).frame(height: ERDMetrics.headerDividerHeight)
-                columnRows
+                if showsColumns { columnRows }
             }
         }
         .frame(

@@ -133,6 +133,10 @@ extension ScenarioContext {
         try setNavigatorExpanded(id, true)
     }
 
+    func selectSchema(_ schema: String) throws {
+        try selectNavigatorRow(id: A11yID.Navigator.schema(schema))
+    }
+
     func setNavigatorExpanded(_ id: String, _ expanded: Bool) throws {
         let row = try outlineRow(containing: try expect(id: id, timeout: 15))
         let buttons = row.descendants(maxDepth: 6).map(\.node).filter { $0.role == "AXButton" }
@@ -152,7 +156,11 @@ extension ScenarioContext {
         // The sidebar is lazy: rows scrolled out of view have no cells. The
         // filter (over loaded objects) brings the wanted one into view.
         try fill(id: A11yID.Navigator.filter, name)
-        let item = try expect(id: A11yID.Navigator.object(schema: schema, name: name), timeout: 15)
+        try selectNavigatorRow(id: A11yID.Navigator.object(schema: schema, name: name))
+    }
+
+    private func selectNavigatorRow(id: String) throws {
+        let item = try expect(id: id, timeout: 15)
         let row = try outlineRow(containing: item)
         guard let outline = row.parent else { throw Failure("navigator outline not found") }
         outline.selectRows([row])

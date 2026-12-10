@@ -33,12 +33,21 @@ struct ERDDiagramContentView: View {
 
 /// Connectors with an arrow at the parent end, a dot at the child end and
 /// both multiplicities on the corresponding foreign-key branch.
-struct ERDEdgesCanvas: View {
+struct ERDEdgesCanvas: View, Animatable {
+    struct Viewport {
+        let size: CGSize
+        let offset: CGPoint
+        let scale: CGFloat
+
+        var diagramBounds: CGRect {
+            CGRect(x: -offset.x / scale, y: -offset.y / scale,
+                   width: size.width / scale, height: size.height / scale)
+        }
+    }
+
     let nodes: [ERDNode]
     let edges: [ERDEdge]
-    /// Precomputed routes. When nil, routes are computed internally (one-shot —
-    /// used by export). An empty dictionary forces cheap direct routing, used
-    /// while a node is being dragged.
+    /// Interactive diagrams provide cached routes. Export computes them once.
     var routes: [String: [ERDGeometry.Route]]?
     /// Selected or hovered edge, drawn on top in the accent color.
     var highlightedEdgeID: String?
@@ -47,48 +56,81 @@ struct ERDEdgesCanvas: View {
     var relatedEdgeIDs: Set<String> = []
     var minimumLineWidth: CGFloat = 0
     var showsCardinality = true
+    var revealProgress: CGFloat = 1
+    var viewport: Viewport?
+    var sweepsConnectors = false
+
+    var animatableData: CGFloat {
+        get { revealProgress }
+        set { revealProgress = newValue }
+    }
 
     private var contentSize: CGSize {
-        ERDGeometry.contentBounds(of: nodes)
+        viewport?.size ?? ERDGeometry.contentBounds(of: nodes)
     }
 
     var body: some View {
-        Canvas { context, _ in
-            let resolved = routes.flatMap { $0.isEmpty ? nil : $0 }
-                ?? ERDRouter.routes(nodes: nodes, edges: edges, avoidingObstacles: routes == nil)
+        Canvas { context, size in
+            guard revealProgress > 0 else { return }
+            let resolved = routes ?? ERDRouter.routes(nodes: nodes, edges: edges)
+            var layer = context
+            var visibleBounds = viewport?.diagramBounds
+            // Sweep one clip over the viewport for dense diagrams, keeping
+            // their paths cached and skipping connectors outside the reveal.
+            if sweepsConnectors && revealProgress < 1 {
+                layer.clip(to: Path(CGRect(x: 0, y: 0, width: size.width * revealProgress, height: size.height)))
+                if let bounds = visibleBounds {
+                    visibleBounds = CGRect(origin: bounds.origin,
+                                           size: CGSize(width: bounds.width * revealProgress, height: bounds.height))
+                }
+            }
+            if let viewport {
+                layer.translateBy(x: viewport.offset.x, y: viewport.offset.y)
+                layer.scaleBy(x: viewport.scale, y: viewport.scale)
+            }
+            let margin = 12 / min(viewport?.scale ?? 1, 1)
+            visibleBounds = visibleBounds?.insetBy(dx: -margin, dy: -margin)
             for edge in edges where edge.id != highlightedEdgeID && !relatedEdgeIDs.contains(edge.id) {
-                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], emphasis: nil)
+                drawEdge(context: layer, edge: edge, routes: resolved[edge.id] ?? [], emphasis: nil, visibleBounds: visibleBounds)
             }
             for edge in edges where edge.id != highlightedEdgeID && relatedEdgeIDs.contains(edge.id) {
-                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], emphasis: Theme.blue)
+                drawEdge(context: layer, edge: edge, routes: resolved[edge.id] ?? [], emphasis: Theme.blue, visibleBounds: visibleBounds)
             }
             if let edge = edges.first(where: { $0.id == highlightedEdgeID }) {
                 let emphasis = relatedEdgeIDs.contains(edge.id) ? Theme.blue : Theme.accent
-                drawEdge(context: context, edge: edge, routes: resolved[edge.id] ?? [], emphasis: emphasis)
+                drawEdge(context: layer, edge: edge, routes: resolved[edge.id] ?? [], emphasis: emphasis, visibleBounds: visibleBounds)
             }
         }
         .frame(width: contentSize.width, height: contentSize.height)
         .allowsHitTesting(false)
     }
 
-    private func drawEdge(context: GraphicsContext, edge: ERDEdge, routes: [ERDGeometry.Route], emphasis: Color?) {
+    private func drawEdge(
+        context: GraphicsContext, edge: ERDEdge, routes: [ERDGeometry.Route], emphasis: Color?, visibleBounds: CGRect?
+    ) {
         let lineColor = emphasis ?? Theme.diagramConnector
         let markerColor = emphasis ?? Theme.ink2
         let lineWidth = max(emphasis == nil ? 1.5 : 2.5, minimumLineWidth * (emphasis == nil ? 1 : 1.8))
+        let progress = sweepsConnectors ? 1 : revealProgress
         for route in routes {
+            if let visibleBounds, !visibleBounds.intersects(route.bounds) { continue }
             guard let from = route.points.first, let to = route.points.last, route.points.count >= 2 else { continue }
-            context.stroke(Path(route.path), with: .color(lineColor),
+            let path = Path(route.path)
+            let stroke = progress < 1 ? path.trimmedPath(from: 0, to: progress) : path
+            context.stroke(stroke, with: .color(lineColor),
                            style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))
 
             let childDot = Path(ellipseIn: CGRect(x: from.x - 3, y: from.y - 3, width: 6, height: 6))
             context.fill(childDot, with: .color(emphasis ?? Theme.blue))
 
+            guard progress >= 1 else { continue }
             let incoming = route.points[route.points.count - 2]
             let angle = atan2(to.y - incoming.y, to.x - incoming.x)
             context.fill(arrowhead(at: to, angle: angle, length: 9, spread: .pi / 7), with: .color(markerColor))
         }
 
-        if showsCardinality, let route = routes.first, let label = ERDGeometry.cardinalityLabel(for: edge, route: route) {
+        if progress >= 1, showsCardinality, let route = routes.first,
+           let label = ERDGeometry.cardinalityLabel(for: edge, route: route) {
             context.draw(
                 Text(label.text).font(Theme.mono(size: 11, weight: .semibold)).foregroundStyle(markerColor),
                 at: label.position,
