@@ -51,9 +51,19 @@ import Foundation
     /// geometry settles (load, auto-layout, collapse/hide, drag end) — never on
     /// hover, selection, or viewport changes — so those stay cheap.
     private(set) var routes: [String: [ERDGeometry.Route]] = [:]
+    private(set) var overviewRoutes: [String: [ERDGeometry.Route]] = [:]
 
     static let minScale: CGFloat = 0.1
     static let maxScale: CGFloat = 2.5
+    static let zoomStep: CGFloat = 1.25
+
+    var isDenseDiagram: Bool {
+        guard let diagram else { return false }
+        return diagram.nodes.count > 96 || diagram.edges.count > 180
+            || routes.values.reduce(0) { $0 + $1.count } > 180
+    }
+
+    var showsOverview: Bool { scale < 0.4 && isDenseDiagram }
 
     /// Nodes the user has not hidden, in stable id order.
     var visibleNodes: [ERDNode] {
@@ -102,6 +112,7 @@ import Foundation
         offset = .zero
         if let routes {
             self.routes = routes
+            recomputeOverviewRoutes()
         } else {
             recomputeRoutes()
         }
@@ -111,6 +122,7 @@ import Foundation
         diagram = nil
         selectNode(nil)
         routes = [:]
+        overviewRoutes = [:]
     }
 
     func clear() {
@@ -129,9 +141,17 @@ import Foundation
     func recomputeRoutes() {
         guard diagram != nil else {
             routes = [:]
+            overviewRoutes = [:]
             return
         }
         routes = ERDRouter.routes(nodes: visibleNodes, edges: visibleEdges)
+        recomputeOverviewRoutes()
+    }
+
+    private func recomputeOverviewRoutes() {
+        overviewRoutes = isDenseDiagram
+            ? ERDRouter.routes(nodes: visibleNodes, edges: visibleEdges, avoidingObstacles: false, usingHeaders: true)
+            : [:]
     }
 
     // MARK: - Node mutation
@@ -180,42 +200,64 @@ import Foundation
 
     // MARK: - Viewport
 
+    var canZoomOut: Bool {
+        if scale > Self.minScale { return true }
+        let content = ERDGeometry.contentBounds(of: visibleNodes)
+        return scale > minimumScale(for: content) + 0.000001
+    }
+
     func zoom(to newScale: CGFloat, around anchor: CGPoint? = nil) {
         guard newScale.isFinite else { return }
-        let clamped = min(max(newScale, Self.minScale), Self.maxScale)
+        let content = diagram.map { _ in ERDGeometry.contentBounds(of: visibleNodes) }
+        // A very large schema may need less than 10% to fit. Keep that scale
+        // reachable with gestures and buttons as well as Fit.
+        let minimum = newScale < Self.minScale ? content.map(minimumScale(for:)) ?? Self.minScale : Self.minScale
+        let clamped = min(max(newScale, minimum), Self.maxScale)
         guard clamped != scale else { return }
-        if let anchor {
-            let ratio = clamped / scale
-            offset = CGPoint(
-                x: anchor.x - (anchor.x - offset.x) * ratio,
-                y: anchor.y - (anchor.y - offset.y) * ratio
-            )
-        }
+        let requestedAnchor = anchor ?? CGPoint(x: viewportSize.width / 2, y: viewportSize.height / 2)
+        let center = content.map { zoomAnchor(requestedAnchor, inside: $0) } ?? requestedAnchor
+        let ratio = clamped / scale
+        offset = CGPoint(
+            x: center.x - (center.x - offset.x) * ratio,
+            y: center.y - (center.y - offset.y) * ratio
+        )
         scale = clamped
     }
 
-    func resetViewport() {
-        scale = 1
-        offset = .zero
+    /// When Fit leaves empty gutters, anchor a gesture in the gutter at the
+    /// nearest visible diagram point so zooming cannot fling the graph away.
+    private func zoomAnchor(_ requested: CGPoint, inside content: CGSize) -> CGPoint {
+        let diagram = CGRect(origin: offset, size: CGSize(width: content.width * scale, height: content.height * scale))
+        let visible = diagram.intersection(CGRect(origin: .zero, size: viewportSize))
+        guard !visible.isEmpty else { return requested }
+        return CGPoint(x: min(max(requested.x, visible.minX), visible.maxX),
+                       y: min(max(requested.y, visible.minY), visible.maxY))
+    }
+
+    private static let fitMargin: CGFloat = 24
+
+    private func minimumScale(for content: CGSize) -> CGFloat {
+        min(Self.minScale, fittingScale(for: content) ?? Self.minScale)
+    }
+
+    private func fittingScale(for content: CGSize) -> CGFloat? {
+        let margin = Self.fitMargin
+        guard viewportSize.width > margin * 2, viewportSize.height > margin * 2 else { return nil }
+        guard content.width > 1, content.height > 1 else { return nil }
+        return min(1, (viewportSize.width - margin * 2) / content.width,
+                   (viewportSize.height - margin * 2) / content.height)
     }
 
     /// Scales and centers the diagram so the whole thing fits the current
     /// viewport (never zooming past 100%). No-op until the view has reported a
     /// size and there is something to show.
     func fitToViewport() {
-        guard viewportSize.width > 1, viewportSize.height > 1 else { return }
         let content = ERDGeometry.contentBounds(of: visibleNodes)
-        guard content.width > 1, content.height > 1 else { return }
-        let margin: CGFloat = 24
-        let fit = min(
-            (viewportSize.width - margin * 2) / content.width,
-            (viewportSize.height - margin * 2) / content.height
-        )
-        let clamped = min(max(fit, Self.minScale), 1)
-        scale = clamped
+        guard let fit = fittingScale(for: content) else { return }
+        scale = fit
         offset = CGPoint(
-            x: max(margin, (viewportSize.width - content.width * clamped) / 2),
-            y: max(margin, (viewportSize.height - content.height * clamped) / 2)
+            x: (viewportSize.width - content.width * scale) / 2,
+            y: (viewportSize.height - content.height * scale) / 2
         )
     }
 

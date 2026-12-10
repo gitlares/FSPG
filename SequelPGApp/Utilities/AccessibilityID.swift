@@ -61,6 +61,10 @@ enum A11yID {
 
     enum Diagram {
         static let schemaPicker = "diagram.schemaPicker"
+        static let zoom = "diagram.zoom"
+        static let zoomIn = "diagram.zoomIn"
+        static let zoomOut = "diagram.zoomOut"
+        static let zoomFit = "diagram.zoomFit"
         static func table(_ qualifiedName: String) -> String { "diagram.table.\(qualifiedName)" }
     }
 

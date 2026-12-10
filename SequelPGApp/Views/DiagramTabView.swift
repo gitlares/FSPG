@@ -62,14 +62,13 @@ struct DiagramTabView: View {
             Spacer(minLength: 0)
             HStack(spacing: 4) {
                 if showZoomButtons { zoomOutButton }
-                zoomPercentage
+                zoomMenu(showSteps: !showZoomButtons)
                 if showZoomButtons { zoomInButton }
             }
             .labelStyle(.iconOnly)
-            .disabled(erdVM.diagram == nil)
+            .disabled(!canZoom)
             Menu {
                 autoLayoutButton
-                zoomButtons
                 if erdVM.hasHiddenNodes { showAllButton }
                 Divider()
                 reloadButton
@@ -90,13 +89,13 @@ struct DiagramTabView: View {
             autoLayoutButton
             HStack(spacing: 6) {
                 zoomOutButton
-                zoomPercentage
+                zoomMenu()
                 zoomInButton
-                fitButton
-                resetButton
             }
             .labelStyle(.iconOnly)
-            .disabled(erdVM.diagram == nil)
+            .disabled(!canZoom)
+            fitButton
+                .disabled(!canZoom)
             if erdVM.hasHiddenNodes { showAllButton }
             Spacer(minLength: 0)
             reloadButton.labelStyle(.iconOnly)
@@ -144,48 +143,56 @@ struct DiagramTabView: View {
             .disabled(erdVM.diagram == nil || erdVM.visibleNodes.isEmpty)
     }
 
-    private var zoomPercentage: some View {
-        Text("\(Int((erdVM.scale * 100).rounded()))%")
-            .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
-            .frame(width: 42)
-    }
+    private var canZoom: Bool { !erdVM.isLoading && !erdVM.visibleNodes.isEmpty }
 
-    @ViewBuilder
-    private var zoomButtons: some View {
-        Group {
-            zoomOutButton
-            zoomInButton
+    private func zoomMenu(showSteps: Bool = false) -> some View {
+        let percentage = Double(erdVM.scale).formatted(.percent.precision(.fractionLength(0...1)))
+        return Menu {
+            if showSteps {
+                zoomOutButton
+                zoomInButton
+                Divider()
+            }
             fitButton
             resetButton
+        } label: {
+            Text(percentage)
+                .font(.caption.monospacedDigit())
+                .frame(minWidth: 36)
         }
-        .disabled(erdVM.diagram == nil)
+        .fixedSize()
+        .accessibilityLabel("Zoom")
+        .accessibilityValue(percentage)
+        .accessibilityIdentifier(A11yID.Diagram.zoom)
+        .help("Zoom options")
     }
 
     private var zoomOutButton: some View {
-        Button("Zoom Out", systemImage: "minus.magnifyingglass") { setZoom(erdVM.scale - 0.1) }
+        Button("Zoom Out", systemImage: "minus") { setZoom(erdVM.scale / ERDViewModel.zoomStep) }
+            .accessibilityIdentifier(A11yID.Diagram.zoomOut)
+            .disabled(!erdVM.canZoomOut)
             .help("Zoom out")
     }
 
     private var zoomInButton: some View {
-        Button("Zoom In", systemImage: "plus.magnifyingglass") { setZoom(erdVM.scale + 0.1) }
+        Button("Zoom In", systemImage: "plus") { setZoom(erdVM.scale * ERDViewModel.zoomStep) }
+            .accessibilityIdentifier(A11yID.Diagram.zoomIn)
+            .disabled(erdVM.scale >= ERDViewModel.maxScale)
             .help("Zoom in")
     }
 
     private var fitButton: some View {
-        Button("Fit Diagram to Window", systemImage: "arrow.up.left.and.arrow.down.right") {
+        Button("Fit", systemImage: "arrow.up.left.and.arrow.down.right") {
             erdVM.fitToViewport()
             appVM.saveDiagramLayout()
         }
+        .accessibilityLabel("Fit Diagram to Window")
+        .accessibilityIdentifier(A11yID.Diagram.zoomFit)
         .help("Fit diagram to window")
     }
 
     private var resetButton: some View {
-        Button("Reset to 100%", systemImage: "1.magnifyingglass") {
-            erdVM.resetViewport()
-            appVM.saveDiagramLayout()
-        }
-        .help("Reset to 100%")
+        Button("Actual Size (100%)") { setZoom(1) }
     }
 
     // MARK: - Content

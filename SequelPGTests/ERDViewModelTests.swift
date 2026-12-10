@@ -168,6 +168,68 @@ final class ERDViewModelTests: XCTestCase {
         XCTAssertEqual(vm.scale, ERDViewModel.minScale)
     }
 
+    func testFitKeepsFarawayTablesInsideViewportAndCanZoomBackOut() {
+        let vm = ERDViewModel()
+        var diagram = sampleDiagram()
+        diagram.nodes[0].position = CGPoint(x: 25_000, y: 15_000)
+        vm.setDiagram(diagram)
+        vm.viewportSize = CGSize(width: 800, height: 600)
+
+        vm.fitToViewport()
+        let fit = vm.scale
+        let bounds = ERDGeometry.contentBounds(of: vm.visibleNodes)
+        XCTAssertLessThan(fit, ERDViewModel.minScale)
+        XCTAssertFalse(vm.canZoomOut)
+        XCTAssertLessThanOrEqual(vm.offset.x + bounds.width * fit, vm.viewportSize.width - 23)
+        XCTAssertLessThanOrEqual(vm.offset.y + bounds.height * fit, vm.viewportSize.height - 23)
+
+        let center = CGPoint(x: vm.viewportSize.width / 2, y: vm.viewportSize.height / 2)
+        let point = CGPoint(x: (center.x - vm.offset.x) / fit, y: (center.y - vm.offset.y) / fit)
+        vm.zoom(to: fit * ERDViewModel.zoomStep)
+        XCTAssertGreaterThan(vm.scale, fit)
+        XCTAssertTrue(vm.canZoomOut)
+        XCTAssertEqual(vm.offset.x + point.x * vm.scale, center.x, accuracy: 0.001)
+        XCTAssertEqual(vm.offset.y + point.y * vm.scale, center.y, accuracy: 0.001)
+        vm.zoom(to: fit / ERDViewModel.zoomStep)
+        XCTAssertEqual(vm.scale, fit, accuracy: 0.001)
+    }
+
+    func testZoomInFromBlankGutterKeepsDiagramInView() {
+        let vm = ERDViewModel()
+        var diagram = sampleDiagram()
+        diagram.nodes[0].position = CGPoint(x: 0, y: 3_000)
+        vm.setDiagram(diagram)
+        vm.viewportSize = CGSize(width: 900, height: 600)
+        vm.fitToViewport()
+        let originalLeft = vm.offset.x
+        XCTAssertGreaterThan(originalLeft, 100)
+
+        vm.zoom(to: 0.75, around: CGPoint(x: 100, y: 120))
+        XCTAssertEqual(vm.offset.x, originalLeft, accuracy: 0.001)
+        XCTAssertEqual(vm.scale, 0.75)
+    }
+
+    func testDenseOverviewRoutesAttachToHeadersAndRefreshWhenMoved() throws {
+        let vm = ERDViewModel()
+        var diagram = sampleDiagram()
+        diagram.nodes += (0..<100).map { ERDNode(schema: "public", name: "table_\($0)", columns: []) }
+        diagram.nodes[0].position = CGPoint(x: 300, y: 150)
+        vm.setDiagram(diagram)
+        vm.zoom(to: 0.3)
+
+        XCTAssertTrue(vm.showsOverview)
+        let edge = try XCTUnwrap(diagram.edges.first)
+        let original = try XCTUnwrap(diagram.node(id: edge.sourceNodeID))
+        let route = try XCTUnwrap(vm.overviewRoutes[edge.id]?.first)
+        XCTAssertEqual(route.points.first?.y, original.position.y + ERDMetrics.headerHeight / 2)
+
+        vm.moveNode(id: edge.sourceNodeID, to: CGPoint(x: 800, y: 450))
+        vm.recomputeRoutes()
+        XCTAssertEqual(vm.overviewRoutes[edge.id]?.first?.points.first?.y, 450 + ERDMetrics.headerHeight / 2)
+        vm.zoom(to: 0.5)
+        XCTAssertFalse(vm.showsOverview)
+    }
+
     func testApplyAutoLayoutAssignsPositions() {
         let vm = ERDViewModel()
         vm.setDiagram(sampleDiagram())

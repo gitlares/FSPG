@@ -22,7 +22,9 @@ enum ERDRouter {
 
     /// Routes each pair in a foreign key. The routes share the constraint ID
     /// so hovering any pair can highlight the entire relationship.
-    static func routes(nodes: [ERDNode], edges: [ERDEdge], avoidingObstacles: Bool = true) -> [String: [ERDGeometry.Route]] {
+    static func routes(
+        nodes: [ERDNode], edges: [ERDEdge], avoidingObstacles: Bool = true, usingHeaders: Bool = false
+    ) -> [String: [ERDGeometry.Route]] {
         let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
         let frames = nodesByID.mapValues(ERDGeometry.frame(for:))
         let mayRouteAroundObstacles = avoidingObstacles && nodes.count <= 96 && edges.count <= 180
@@ -33,7 +35,7 @@ enum ERDRouter {
                 return dl == dr ? lhs.id < rhs.id : dl < dr
             }
             : edges
-        let connections = orderedEdges.flatMap { attachments(for: $0, nodes: nodesByID, frames: frames) }
+        let connections = orderedEdges.flatMap { attachments(for: $0, nodes: nodesByID, frames: frames, usingHeaders: usingHeaders) }
         guard !connections.isEmpty else { return [:] }
 
         // Dense diagrams use direct connectors to bound routing cost. Both
@@ -122,7 +124,8 @@ enum ERDRouter {
     private static func attachments(
         for edge: ERDEdge,
         nodes: [String: ERDNode],
-        frames: [String: CGRect]
+        frames: [String: CGRect],
+        usingHeaders: Bool
     ) -> [Attachment] {
         guard let source = nodes[edge.sourceNodeID], let target = nodes[edge.targetNodeID],
               let sourceFrame = frames[source.id], let targetFrame = frames[target.id]
@@ -130,7 +133,7 @@ enum ERDRouter {
 
         let sourceRight = targetFrame.maxX > sourceFrame.minX
         let targetRight = sourceFrame.maxX > targetFrame.minX
-        let pairs: [(String?, String?)] = zip(edge.sourceColumns, edge.targetColumns).map { ($0, $1) }
+        let pairs: [(String?, String?)] = usingHeaders ? [] : zip(edge.sourceColumns, edge.targetColumns).map { ($0, $1) }
         let columns = pairs.isEmpty ? [(nil, nil)] : pairs
         return columns.map { sourceColumn, targetColumn in
             Attachment(

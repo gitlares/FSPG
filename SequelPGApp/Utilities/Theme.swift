@@ -43,6 +43,10 @@ enum Theme {
     static let mauve = Color(nsColor: mauveNS)
     static let cyan = Color(nsColor: cyanNS)
     static let diagramConnector = Color(nsColor: diagramConnectorNS)
+    static let diagramRelated = Color(nsColor: dynamic("app.diagramRelated", dark: 0x96_D2_FF, light: 0x24_60_A1))
+    static let diagramCard = Color(nsColor: dynamic("app.diagramCard", dark: 0x28_2E_37, light: 0xFF_FF_FF))
+    static let diagramHeader = Color(nsColor: dynamic("app.diagramHeader", dark: 0x3A_46_56, light: 0xE9_EF_F6))
+    static let diagramOutline = Color(nsColor: dynamic("app.diagramOutline", dark: 0x74_86_9D, light: 0x66_78_8E))
 
     // MARK: - NSColor bridges
 
@@ -65,7 +69,7 @@ enum Theme {
     static let violetNS = dynamic("app.violet", dark: 0xC5_A7_FF, light: 0x6A_4A_C8)
     static let amberNS = dynamic("app.amber", dark: 0xFF_D4_79, light: 0x9E_74_0F)
     static let mauveNS = dynamic("app.mauve", dark: 0xD4_A3_FF, light: 0x84_4F_C0)
-    static let diagramConnectorNS = dynamic("app.diagramConnector", dark: 0x93_A6_BB, light: 0x58_69_7C)
+    static let diagramConnectorNS = dynamic("app.diagramConnector", dark: 0x6D_7D_92, light: 0x60_71_86)
     static let cyanNS = dynamic("app.cyan", dark: 0x80_D4_D6, light: 0x1F_7B_7D)
 
     // MARK: - Dynamic color helpers

@@ -94,10 +94,10 @@ struct ERDEdgesCanvas: View, Animatable {
                 drawEdge(context: layer, edge: edge, routes: resolved[edge.id] ?? [], emphasis: nil, visibleBounds: visibleBounds)
             }
             for edge in edges where edge.id != highlightedEdgeID && relatedEdgeIDs.contains(edge.id) {
-                drawEdge(context: layer, edge: edge, routes: resolved[edge.id] ?? [], emphasis: Theme.blue, visibleBounds: visibleBounds)
+                drawEdge(context: layer, edge: edge, routes: resolved[edge.id] ?? [], emphasis: Theme.diagramRelated, visibleBounds: visibleBounds)
             }
             if let edge = edges.first(where: { $0.id == highlightedEdgeID }) {
-                let emphasis = relatedEdgeIDs.contains(edge.id) ? Theme.blue : Theme.accent
+                let emphasis = relatedEdgeIDs.contains(edge.id) ? Theme.diagramRelated : Theme.accent
                 drawEdge(context: layer, edge: edge, routes: resolved[edge.id] ?? [], emphasis: emphasis, visibleBounds: visibleBounds)
             }
         }
@@ -108,8 +108,10 @@ struct ERDEdgesCanvas: View, Animatable {
     private func drawEdge(
         context: GraphicsContext, edge: ERDEdge, routes: [ERDGeometry.Route], emphasis: Color?, visibleBounds: CGRect?
     ) {
-        let lineColor = emphasis ?? Theme.diagramConnector
-        let markerColor = emphasis ?? Theme.ink2
+        let hasFocus = highlightedEdgeID != nil || !relatedEdgeIDs.isEmpty
+        let neutral = Theme.diagramConnector.opacity(hasFocus ? 0.5 : 1)
+        let lineColor = emphasis ?? neutral
+        let markerColor = emphasis ?? neutral
         let lineWidth = max(emphasis == nil ? 1.5 : 2.5, minimumLineWidth * (emphasis == nil ? 1 : 1.8))
         let progress = sweepsConnectors ? 1 : revealProgress
         for route in routes {
@@ -121,7 +123,7 @@ struct ERDEdgesCanvas: View, Animatable {
                            style: StrokeStyle(lineWidth: lineWidth, lineJoin: .round))
 
             let childDot = Path(ellipseIn: CGRect(x: from.x - 3, y: from.y - 3, width: 6, height: 6))
-            context.fill(childDot, with: .color(emphasis ?? Theme.blue))
+            context.fill(childDot, with: .color(markerColor))
 
             guard progress >= 1 else { continue }
             let incoming = route.points[route.points.count - 2]

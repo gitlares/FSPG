@@ -2,6 +2,12 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
+## 0.1.0-beta.8 · Build 51
+
+- Simplify diagram zoom controls with minus, plus, and Fit. Use the zoom percentage to return to 100%. Fit can go below 10% for very large schemas, and zooming from an empty margin keeps the diagram in view.
+- In dense overviews, show compact table headers and the selected table’s relationships. Turn on **Show all relationships** to see the full graph.
+- Improve contrast in Dark appearance. The selected table uses the accent color, directly related tables and connectors are blue, and other connectors recede when a selection is active.
+
 ## 0.1.0-beta.7 · Build 50
 
 - Keep the diagram in sync when you select a schema or a table in the navigator. Keep the schema picker at the top when there are no tables to show.

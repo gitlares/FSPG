@@ -20,8 +20,13 @@ struct ERDCanvasView: View {
     /// Relationship line currently under the cursor.
     @State private var hoveredEdgeID: String?
     @State private var lineReveal: CGFloat = 0
+    @State private var showsAllOverviewRelationships = false
 
     private var isDraggingNode: Bool { !nodeDragStart.isEmpty }
+    private var limitsOverviewRelationships: Bool { erdVM.showsOverview && !showsAllOverviewRelationships }
+    private var cachedRoutes: [String: [ERDGeometry.Route]] {
+        erdVM.showsOverview ? erdVM.overviewRoutes : erdVM.routes
+    }
 
     var body: some View {
         // GeometryReader pins the canvas to exactly the available area; the
@@ -42,8 +47,22 @@ struct ERDCanvasView: View {
             .clipped()
             .coordinateSpace(name: Self.space)
             .background {
-                CanvasZoomInput { factor, anchor in
+                CanvasZoomInput(onZoom: { factor, anchor in
                     erdVM.zoom(to: erdVM.scale * factor, around: anchor)
+                }, onPan: { delta in
+                    erdVM.offset.x += delta.x
+                    erdVM.offset.y += delta.y
+                })
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if erdVM.showsOverview && !erdVM.overviewRoutes.isEmpty {
+                    Toggle("Show all relationships", isOn: $showsAllOverviewRelationships)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .padding(8)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+                        .padding(12)
+                        .help("The overview shows the selected table’s relationships by default.")
                 }
             }
             .onContinuousHover(coordinateSpace: .named(Self.space)) { phase in
@@ -78,14 +97,17 @@ struct ERDCanvasView: View {
     private func diagramContent(viewport: CGSize) -> some View {
         let nodes = erdVM.visibleNodes
         let edges = erdVM.visibleEdges
-        let largeDiagram = nodes.count > 96
+        let largeDiagram = erdVM.isDenseDiagram
         let geometry = ERDEdgesCanvas.Viewport(size: viewport, offset: erdVM.offset, scale: erdVM.scale)
-        let showColumns = !largeDiagram || erdVM.scale >= 0.35
-        let drawnNodes = largeDiagram ? visibleCards(in: geometry, from: nodes) : nodes
+        let showColumns = !erdVM.showsOverview
+        let drawnNodes = largeDiagram ? visibleCards(in: geometry, from: nodes, showColumns: showColumns) : nodes
         let connections = erdVM.highlightedConnections(in: edges)
+        let drawnEdges = limitsOverviewRelationships
+            ? edges.filter { connections.edgeIDs.contains($0.id) || $0.id == erdVM.selectedRelationship?.id }
+            : edges
         let contentSize = ERDGeometry.contentBounds(of: nodes)
         return ZStack(alignment: .topLeading) {
-            connectorLayer(nodes: nodes, edges: edges, related: connections.edgeIDs,
+            connectorLayer(nodes: nodes, edges: drawnEdges, related: connections.edgeIDs,
                            geometry: geometry, largeDiagram: largeDiagram)
 
             ZStack(alignment: .topLeading) {
@@ -110,18 +132,19 @@ struct ERDCanvasView: View {
         return ERDEdgesCanvas(
             nodes: nodes, edges: edges, routes: routes,
             highlightedEdgeID: erdVM.selectedRelationship?.id ?? hoveredEdgeID,
-            relatedEdgeIDs: related, minimumLineWidth: 0.8 / geometry.scale,
+            relatedEdgeIDs: related, minimumLineWidth: (erdVM.showsOverview ? 0.45 : 0.8) / geometry.scale,
             showsCardinality: false, revealProgress: progress, viewport: geometry, sweepsConnectors: sweep
         )
     }
 
     private func connectorRoutes(nodes: [ERDNode], edges: [ERDEdge]) -> [String: [ERDGeometry.Route]] {
-        guard isDraggingNode else { return erdVM.routes }
+        guard isDraggingNode else { return cachedRoutes }
         let movingEdges = edges.filter { nodeDragStart[$0.sourceNodeID] != nil || nodeDragStart[$0.targetNodeID] != nil }
         let endpointIDs = Set(movingEdges.flatMap { [$0.sourceNodeID, $0.targetNodeID] })
         let movingEndpoints = nodes.filter { endpointIDs.contains($0.id) }
-        let direct = ERDRouter.routes(nodes: movingEndpoints, edges: movingEdges, avoidingObstacles: false)
-        return erdVM.routes.merging(direct) { _, moved in moved }
+        let direct = ERDRouter.routes(nodes: movingEndpoints, edges: movingEdges, avoidingObstacles: false,
+                                      usingHeaders: erdVM.showsOverview)
+        return cachedRoutes.merging(direct) { _, moved in moved }
     }
 
     private func revealLines() async {
@@ -138,10 +161,14 @@ struct ERDCanvasView: View {
         }
     }
 
-    private func visibleCards(in viewport: ERDEdgesCanvas.Viewport, from nodes: [ERDNode]) -> [ERDNode] {
+    private func visibleCards(in viewport: ERDEdgesCanvas.Viewport, from nodes: [ERDNode], showColumns: Bool) -> [ERDNode] {
         let margin = 48 / viewport.scale
         let bounds = viewport.diagramBounds.insetBy(dx: -margin, dy: -margin)
-        return nodes.filter { nodeDragStart[$0.id] != nil || bounds.intersects(ERDGeometry.frame(for: $0)) }
+        return nodes.filter { node in
+            var frame = ERDGeometry.frame(for: node)
+            if !showColumns { frame.size.height = ERDMetrics.headerHeight }
+            return nodeDragStart[node.id] != nil || bounds.intersects(frame)
+        }
     }
 
     private func interactiveNode(_ node: ERDNode, isRelated: Bool, showColumns: Bool) -> some View {
@@ -216,11 +243,21 @@ struct ERDCanvasView: View {
     /// The relationship line nearest the given diagram-space point, within a
     /// small (zoom-independent) tolerance, or nil.
     private func edge(at point: CGPoint) -> String? {
-        let tolerance = 8 / max(erdVM.scale, 0.1)
+        let tolerance = (erdVM.showsOverview ? 4 : 8) / erdVM.scale
+        let routes = cachedRoutes
+        let visibleIDs: Set<String>?
+        if limitsOverviewRelationships {
+            var related = erdVM.highlightedConnections(in: erdVM.visibleEdges).edgeIDs
+            if let selected = erdVM.selectedRelationship { related.insert(selected.id) }
+            guard !related.isEmpty else { return nil }
+            visibleIDs = related
+        } else {
+            visibleIDs = nil
+        }
         var bestID: String?
         var bestDistance = tolerance
-        for (id, routes) in erdVM.routes {
-            for route in routes {
+        for (id, paths) in routes where visibleIDs?.contains(id) ?? true {
+            for route in paths {
                 guard route.bounds.insetBy(dx: -tolerance, dy: -tolerance).contains(point) else { continue }
                 let distance = ERDGeometry.distance(from: point, toPolyline: route.points)
                 guard distance < tolerance else { continue }
@@ -251,9 +288,13 @@ struct ERDCanvasView: View {
 /// tables. The view never intercepts mouse clicks or drags.
 private struct CanvasZoomInput: NSViewRepresentable {
     var onZoom: (CGFloat, CGPoint) -> Void
+    var onPan: (CGPoint) -> Void
 
     func makeNSView(context _: Context) -> EventView { EventView() }
-    func updateNSView(_ view: EventView, context _: Context) { view.onZoom = onZoom }
+    func updateNSView(_ view: EventView, context _: Context) {
+        view.onZoom = onZoom
+        view.onPan = onPan
+    }
 
     static func dismantleNSView(_ view: EventView, coordinator _: ()) {
         view.removeMonitor()
@@ -261,6 +302,7 @@ private struct CanvasZoomInput: NSViewRepresentable {
 
     final class EventView: NSView {
         var onZoom: ((CGFloat, CGPoint) -> Void)?
+        var onPan: ((CGPoint) -> Void)?
         private var monitor: Any?
         private var pinchAnchor: CGPoint?
 
@@ -300,14 +342,19 @@ private struct CanvasZoomInput: NSViewRepresentable {
 
             if event.type == .magnify {
                 if event.phase == .began { pinchAnchor = nil }
-                guard let anchor = pinchAnchor ?? (visibleRect.contains(point) ? point : nil) else { return event }
+                guard let anchor = pinchAnchor ?? (bounds.contains(point) ? point : nil) else { return event }
                 if event.phase != .cancelled { onZoom?(1 + event.magnification, anchor) }
                 pinchAnchor = event.phase == .ended || event.phase == .cancelled ? nil : anchor
                 return nil
             }
 
-            guard event.modifierFlags.contains(.command), visibleRect.contains(point) else { return event }
-            onZoom?(exp(-event.scrollingDeltaY * 0.004), point)
+            guard bounds.contains(point) else { return event }
+            if event.modifierFlags.contains(.command) || !event.hasPreciseScrollingDeltas {
+                let delta = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.004 : event.deltaY * 0.15
+                onZoom?(exp(-delta), point)
+            } else {
+                onPan?(CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY))
+            }
             return nil
         }
     }
