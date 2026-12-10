@@ -6,6 +6,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/gitlares/FSPG</link>
     <description>Signed beta updates for FS Postgree on Apple Silicon.</description>
     <item>
+      <title>FS Postgree 0.1.0 Beta 9</title>
+      <description><![CDATA[<p>Diagrams open at 50% and keep table columns visible at any zoom. Select a table to reveal it in the navigator and see its incoming and outgoing relationships in the inspector alongside its disk usage.</p>]]></description>
+      <pubDate>Thu, 10 Dec 2026 17:59:22 -0600</pubDate>
+      <sparkle:version>52</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.9/FSPG-0.1.0-beta.9-macos-arm64.zip" sparkle:edSignature="ZknQb39bdXoK0mx23mVzzHneKMFfx2qre4RipGUkhbEYVo6c1zoQOyd+65Q5f/lMbpBuV1beMWVzrR/k9aNeDg==" length="44990273" type="application/octet-stream"></enclosure>
+    </item>
+    <item>
       <title>FS Postgree 0.1.0 Beta 8</title>
       <description><![CDATA[<p>Zoom with minus and plus, fit very large schemas to the window, and return to 100% from the zoom menu. Dense overviews show compact table headers and highlight the selected table’s relationships. Dark appearance makes selected tables and related connectors easier to distinguish.</p>]]></description>
       <pubDate>Thu, 10 Dec 2026 17:00:59 -0600</pubDate>
@@ -79,6 +88,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: dIQDNejxr2KCsys6ywrxOqPwpx7CLpProaFFaJVL3RrqU+M9e7E5TYKzSidWfzkxSNHhm2d470Hm6i5xhkvNCw==
-length: 7335
+edSignature: tfxtDAaOmy0Gr599YxOj2vdotzQcXsnIjC0YV30IkoPL1slItzpDSB0vU5WKBjIRpXI6lLlaHRoWSPwaZVyOCA==
+length: 8195
 -->
