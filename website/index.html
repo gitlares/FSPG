@@ -28,7 +28,7 @@
             <h1 id="title">PostgreSQL<br>for your Mac.</h1>
             <div class="hero-intro">
                 <p>A native workspace for writing SQL, browsing data and reviewing schema changes across servers.</p>
-                <a class="button primary" href="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.9/FSPG-0.1.0-beta.9-macos-arm64.zip">Download Beta 9 <span aria-hidden="true">↓</span></a>
+                <a class="button primary" href="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.10/FSPG-0.1.0-beta.10-macos-arm64.zip">Download Beta 10 <span aria-hidden="true">↓</span></a>
                 <p class="requirement">Apple Silicon · macOS 14.4+ · Free &amp; open source</p>
             </div>
         </section>
@@ -165,7 +165,7 @@
                             <div><dt><code>notes</code></dt><dd>Skip</dd></div>
                         </dl>
                     </figure>
-                    <p>Insert rows or match existing records by key. Review the column mapping and roll back on errors with transactions enabled by default.</p>
+                    <p>Insert rows or match records by key. Large fields stream in chunks, even with quoted line breaks. By default, an error rolls back the whole import.</p>
                 </article>
                 <article class="feature">
                     <h3>Move data between servers.</h3>
@@ -268,7 +268,7 @@
                 <dl>
                     <div><dt>Browse &amp; edit</dt><dd>Page through 50, 100 or 200 rows, sort and select multiple rows, copy as PostgreSQL INSERT, or duplicate and delete rows. Content keeps each tab’s row count and stays on the last loaded page if the next page is empty or fails. The resizable inspector shows row values and disk usage charts for databases, schemas and tables.</dd></div>
                     <div><dt>Structure &amp; Definition</dt><dd>Edit column types, lengths, defaults and nullability. Browse DDL, create indexes, manage triggers, and edit routines by signature. Inspect roles and memberships and grant or revoke privileges.</dd></div>
-                    <div><dt>Query controls</dt><dd>Use native Find, line numbers, a configurable font and the SQL Function Library. See execution time, stop a running query, or set a statement timeout. Preview up to 2,000 rows or export the full result to CSV or JSON.</dd></div>
+                    <div><dt>Query controls</dt><dd>Use native Find, line numbers, a configurable font and the SQL Function Library. See execution time, stop a running query, or set a statement timeout. Preview up to 2,000 rows. Double-click a shortened value to read the full text without rerunning SQL. Export the complete result to CSV or JSON.</dd></div>
                     <div><dt>Native Mac workspace</dt><dd>Switch views with ⌘1–⌘5. Search the schema tree, refresh it separately from table rows, and use a fixed toolbar with resizable side panels. Light and Dark appearance follow the system accent.</dd></div>
                 </dl>
             </div>
@@ -276,11 +276,11 @@
         </section>
         <section id="install" class="shell section install">
             <div>
-                <h2>Try the beta.</h2>
-                <p>Extract the ZIP and move FSPG.app to Applications. This ad-hoc signed beta has no Apple notarization. If macOS blocks the download, follow Apple’s instructions for opening the app.</p>
-                <p>Sparkle checks for signed updates. You can turn off automatic checks in Settings.</p>
+                <h2>Install Beta 10.</h2>
+                <p>The 32 MiB download includes PostgreSQL tools for versions 15 through 19. Extract the ZIP and move FSPG.app to Applications. This ad-hoc signed beta has no Apple notarization. If macOS blocks the download, follow Apple’s instructions for opening the app.</p>
+                <p>Already using FSPG? Choose <strong>Check for Updates…</strong> in the FSPG menu. Sparkle verifies the signed update.</p>
                 <div class="actions">
-                    <a class="button primary" href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.9">Release notes &amp; download</a>
+                    <a class="button primary" href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.10">Release notes &amp; download</a>
                     <a href="https://support.apple.com/en-us/102445">macOS installation help</a>
                 </div>
             </div>

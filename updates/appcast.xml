@@ -6,6 +6,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/gitlares/FSPG</link>
     <description>Signed beta updates for FS Postgree on Apple Silicon.</description>
     <item>
+      <title>FS Postgree 0.1.0 Beta 10</title>
+      <description><![CDATA[<p>Beta 10 uses about 40% less disk space. Double-click shortened text to read the full value. Large CSV fields stream in chunks, and large PNG diagrams render in strips.</p>]]></description>
+      <pubDate>Sat, 12 Dec 2026 02:47:36 -0600</pubDate>
+      <sparkle:version>53</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.10/FSPG-0.1.0-beta.10-macos-arm64.zip" sparkle:edSignature="+OLZft5TKoJQfUw4j0QBNze4V9ABVwp1a4Y33MYNvVCh3qh0w2clDIv7qvbcGCMqBnG0un8ykrZXzeaAiSM3DA==" length="33927898" type="application/octet-stream"></enclosure>
+    </item>
+    <item>
       <title>FS Postgree 0.1.0 Beta 9</title>
       <description><![CDATA[<p>Diagrams open at 50% and keep table columns visible at any zoom. Select a table to reveal it in the navigator and see its incoming and outgoing relationships in the inspector alongside its disk usage.</p>]]></description>
       <pubDate>Thu, 10 Dec 2026 17:59:22 -0600</pubDate>
@@ -88,6 +97,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: tfxtDAaOmy0Gr599YxOj2vdotzQcXsnIjC0YV30IkoPL1slItzpDSB0vU5WKBjIRpXI6lLlaHRoWSPwaZVyOCA==
-length: 8195
+edSignature: pvOVxUb3kxaCs8ySq06QyDupziM86TtySsn/FUiACQgIbk3sr3oy4iwkEAbyH9r7wcU3zr4bQVKpXSeNImvqCQ==
+length: 9025
 -->
