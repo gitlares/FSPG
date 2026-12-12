@@ -129,6 +129,26 @@ final class TransferIntegrationTests: IntegrationTestCase {
         XCTAssertTrue(tables.isEmpty, "--single-transaction must roll back the CREATE TABLE")
     }
 
+    func testLargeCSVStreamingInBothTransactionModes() async throws {
+        let client = try await connect()
+        let schema = try await makeScratchSchema(on: client)
+        let table = DBObject(schema: schema, name: "large", type: .table)
+        let target = "\(quoteIdent(schema)).large"
+        try await client.exec("CREATE TABLE \(target) (id int PRIMARY KEY, body text, extra text)")
+        let file = workDir.appendingPathComponent("large.csv")
+        let text = String(repeating: "é", count: 4_500_000)
+        for (id, transaction) in [true, false].enumerated() {
+            try "\(id),\"\(text)\"\"a\nb\",skip,\(text)\n\(id+10),small,,\n".write(to: file, atomically: true, encoding: .utf8)
+            let result = try await client.importCSV(CSVImportRequest(
+                file: file, delimiter: .comma, expectedHeader: nil, database: TestCluster.database,
+                table: table, mode: .insert, mapping: ["id", "body", nil, "extra"], matchColumns: [],
+                useTransaction: transaction))
+            XCTAssertEqual(result.affectedRows, 2)
+            let row = try await client.exec("SELECT octet_length(body), right(body, 4), octet_length(extra) FROM \(target) WHERE id = \(id)")
+            XCTAssertEqual(row.rows.first, [.text("9000004"), .text("\"a\nb"), .text("9000000")])
+        }
+    }
+
     func testCSVInsertAndUpdateExistingRows() async throws {
         let client = try await connect(.pg16)
         let schema = try await makeScratchSchema(on: client)

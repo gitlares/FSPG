@@ -57,6 +57,7 @@ struct FieldEditorView: View {
     @State private var validationError: String?
     @State private var editorKind: FieldEditorKind = .plain
     @State private var boolValue: Bool = true
+    @State private var loadingArray = false
     @State private var arrayItems: [ArrayItem] = []
     @State private var jsonFormatted: Bool = true
     /// Cached UTF-16 length of `text`. Stored separately so the character
@@ -82,8 +83,8 @@ struct FieldEditorView: View {
             minWidth: editorKind == .plain ? 360 : 480,
             minHeight: editorKind == .plain ? 160 : 340
         )
-        .onAppear {
-            setupInitialState()
+        .task {
+            await setupInitialState()
         }
     }
 
@@ -127,7 +128,7 @@ struct FieldEditorView: View {
             case .json:
                 jsonEditor
             case .array:
-                arrayEditor
+                if loadingArray { ProgressView() } else { arrayEditor }
             case .boolean:
                 booleanEditor
             case .longText:
@@ -419,7 +420,7 @@ struct FieldEditorView: View {
             .accessibilityIdentifier(A11yID.FieldEditor.save)
             .keyboardShortcut(.return, modifiers: .command)
             .buttonStyle(.borderedProminent)
-            .disabled(validationError != nil && !isNull)
+            .disabled((loadingArray || validationError != nil) && !isNull)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -436,7 +437,7 @@ struct FieldEditorView: View {
 
     // MARK: - Logic
 
-    private func setupInitialState() {
+    private func setupInitialState() async {
         let rawValue: String
         if case .text(let v) = initialValue {
             rawValue = v
@@ -449,51 +450,33 @@ struct FieldEditorView: View {
         text = rawValue
         characterCount = rawValue.utf16.count
 
+        textEditorFocused = true
         switch editorKind {
         case .json:
-            if !rawValue.isEmpty {
-                // Pretty-print JSON off the main thread. For large blobs
-                // (~10 KB) this would otherwise stall the sheet's open
-                // animation while we re-encode + sort keys. The detached
-                // task posts the formatted string back; until it lands the
-                // user sees the raw value, which is correct (it's the same
-                // text, just not pretty-printed yet).
-                let raw = rawValue
-                Task.detached(priority: .userInitiated) {
-                    let pretty = Self.prettyPrintedJSON(raw)
-                    if let pretty {
-                        await MainActor.run {
-                            text = pretty
-                            characterCount = pretty.utf16.count
-                        }
-                    }
-                }
-            }
+            guard !rawValue.isEmpty else { return }
+            let pretty = await Task.detached(priority: .userInitiated) {
+                Self.prettyPrintedJSON(rawValue)
+            }.value
+            // Never overwrite edits made while formatting the original value.
+            guard !Task.isCancelled, !isNull, text.utf8.elementsEqual(rawValue.utf8), let pretty else { return }
+            text = pretty
+            characterCount = pretty.utf16.count
         case .boolean:
             boolValue = rawValue.lowercased() == "true" || rawValue == "t" || rawValue == "1"
         case .array:
-            // For very large arrays parsePostgresArray's element-by-element
-            // walk is the slowest path here. Same trick: parse off-main and
-            // patch state back in. Small arrays land on the next runloop tick
-            // — imperceptible — and the editor is usable immediately.
-            let raw = rawValue
-            Task.detached(priority: .userInitiated) {
-                let items = parsePostgresArray(raw)
-                await MainActor.run {
-                    arrayItems = items
-                }
-            }
+            loadingArray = true
+            let items = await Task.detached(priority: .userInitiated) {
+                parsePostgresArray(rawValue)
+            }.value
+            guard !Task.isCancelled else { return }
+            arrayItems = items
+            loadingArray = false
         default:
             break
         }
-
-        textEditorFocused = true
     }
 
-    /// JSON pretty-printing path shared by `setupInitialState` and the
-    /// in-editor "Format" button. Nonisolated so it can run from a detached
-    /// task without dragging the main actor along.
-    private static func prettyPrintedJSON(_ raw: String) -> String? {
+    nonisolated private static func prettyPrintedJSON(_ raw: String) -> String? {
         guard let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data),
               let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]),

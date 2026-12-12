@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-476918"></a>
 </p>
 
-<p><a href="https://gitlares.github.io/FSPG/">Website</a> · <a href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.9">Download Beta 9</a> · <a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
+<p><a href="https://gitlares.github.io/FSPG/">Website</a> · <a href="https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.10">Download Beta 10</a> · <a href="#requirements">Build from source</a> · <a href="#comparing-schemas">Compare schemas</a> · <a href="CHANGELOG.fork.md">Changelog</a> · <a href="https://github.com/gitlares/FSPG/issues">Report an issue</a></p>
 
 </div>
 
@@ -25,13 +25,13 @@ FSPG is a free, open-source PostgreSQL client for Apple Silicon Macs and an inde
 | **[Import a CSV](#importing-csv)** to insert or update rows. Use a transaction to roll back on error. | **[Clone a database](#cloning-a-database)** into a new destination and watch the copy progress. |
 | **[Audit relationships](#ai-assistants-mcp)** for missing or duplicate key candidates. Verify candidates with bounded row counts. | **[Inspect dependencies](#ai-assistants-mcp)** on a table, column or key before changing it. |
 
-## Install or update Beta 9
+## Install or update Beta 10
 
-**New install.** Download and unzip [Beta 9](https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.9), then move FSPG.app to Applications. It requires Apple Silicon and macOS 14.4 or later. The app is signed ad hoc and has no Apple notarization, so macOS may require an extra approval on first launch. See [Apple’s installation guidance](https://support.apple.com/en-us/102445).
+**New install.** Download and unzip [Beta 10](https://github.com/gitlares/FSPG/releases/tag/v0.1.0-beta.10), then move FSPG.app to Applications. It requires Apple Silicon and macOS 14.4 or later. The app is signed ad hoc and has no Apple notarization, so macOS may require an extra approval on first launch. See [Apple’s installation guidance](https://support.apple.com/en-us/102445).
 
 **Already on a beta.** Choose **Check for Updates…** from the FSPG app menu. Sparkle verifies the signed update. Automatic checks can be turned off in Settings.
 
-Beta 9 (build 52) opens diagrams at 50%, reveals the selected table in the navigator, and adds incoming and outgoing diagram relationships to the inspector. See the [fork changelog](CHANGELOG.fork.md#010-beta9--build-52).
+Beta 10 (build 53) takes about 40% less disk space than Beta 9. Double-click a shortened value to see the full text without rerunning SQL. Large CSV fields stream in chunks, and large PNG diagrams render in strips. See the [fork changelog](CHANGELOG.fork.md#010-beta10--build-53).
 
 ## Why this fork exists
 
@@ -134,7 +134,7 @@ Open the **Diagram** view (⌘5) and choose a schema. Foreign-key connectors run
 
 Select a table in the diagram to open the same inspector details you get from the navigator, including row count, column count, and storage breakdown. Its incoming and outgoing foreign-key connectors and directly related tables are highlighted in blue. Click a connector to inspect the foreign-key constraint, its columns, cardinality, and optionality.
 
-Arrange tables manually or use Auto Layout. Pinch with a trackpad or use Command-scroll to zoom around the pointer. Layouts are saved per schema, and the diagram can be exported as PNG, PDF or SVG.
+Arrange tables manually or use Auto Layout. Pinch with a trackpad or use Command-scroll to zoom around the pointer. Layouts are saved per schema, and the diagram can be exported as PNG, PDF or SVG. Large PNG exports render in horizontal strips at the selected scale. You can cancel while the strips are being written.
 
 ## Comparing schemas
 
@@ -156,7 +156,7 @@ The clone copies the source encoding, locale, schema, data, sequences, and large
 
 ## Importing CSV
 
-Select a table and choose **File → Import CSV…**. Choose a UTF-8 file, set the delimiter, and map the file's fields to destination columns. Fields marked **Skip** are ignored.
+Select a table and choose **File → Import CSV…**. Choose a UTF-8 file, set the delimiter, and map the file's fields to destination columns. Fields marked **Skip** are ignored. Large data fields stream to PostgreSQL in UTF-8 chunks, including quoted multiline values. The mapping sheet displays a short sample. Header names are read in full.
 
 - **Insert Rows** adds the CSV rows to the table. Omitted columns use their PostgreSQL defaults.
 - **Update Rows** changes rows identified by the columns marked **Match**. The app reports CSV rows with no match and stops if a match is ambiguous.
@@ -165,7 +165,7 @@ Select a table and choose **File → Import CSV…**. Choose a UTF-8 file, set t
 
 ## Exporting SQL results
 
-The SQL editor's **Run** action previews up to 2,000 rows. **Export Preview** saves those rows in their current grid order. Use **Run & Export All** to execute a single read-only statement and stream its full result to CSV or JSON. The export uses the SQL currently in the editor, including its ordering and any explicit limit. Use **Stop** to cancel an export in progress.
+The SQL editor's **Run** action previews up to 2,000 rows. The grid keeps up to roughly 32 MiB of decoded rows in memory per result. Additional rows and large text values use private temporary storage on the Mac. Scroll to read them without rerunning SQL. Double-click a long text preview or choose **Open Full Value…** to load that value. Temporary storage is released when the result and its views are discarded. **Export Preview** saves the displayed previews (including any shortened text) in their current grid order. Use **Run & Export All** to execute a single read-only statement and stream its full result to CSV or JSON. The export uses the SQL currently in the editor, including its ordering and any explicit limit. Use **Stop** to cancel an export in progress.
 
 ## AI Assistants (MCP)
 
@@ -228,7 +228,7 @@ PostgresNIO (database driver)
 - **Approximate row counts** via `pg_class.reltuples` instead of COUNT(*), with fallback to COUNT(*) when `reltuples = -1`.
 - **Hard cap of 2000 rows** on query results to prevent memory issues.
 - **10-second query timeout** with server-side `statement_timeout` and client-side Task cancellation.
-- **Lazy string truncation** for large text fields (10K char limit in UI).
+- **Bounded previews** for large text fields (approximately 10,000 UTF-8 bytes per cell).
 - **AppKit `DataGridView`** results grid: type-aware cell rendering, vertical cell dividers, native single-click selection and multi-select, and binary-wire decoding of numeric / money / inet / cidr / macaddr / jsonb / composite types.
 - **Per-property @Observable tracking** eliminates unnecessary view re-renders (no Combine dependency).
 - **Memoized sort results** with lazy cache and O(1) row index lookups.

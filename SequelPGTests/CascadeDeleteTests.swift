@@ -626,9 +626,7 @@ final class CascadeDeleteTests: AppViewModelTestCase {
             source: .content
         )
 
-        var callCount = 0
         await mockDB.setRunQueryHandler { sql in
-            callCount += 1
             // First call: FK metadata query succeeds
             if sql.contains("pg_constraint") {
                 return QueryResult(

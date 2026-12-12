@@ -94,7 +94,7 @@ jobs:
           xcodebuild archive \
             -project SequelPG.xcodeproj \
             -scheme SequelPG \
-            -configuration Release \
+            -configuration Release ENABLE_CODE_COVERAGE=NO \
             -destination 'generic/platform=macOS' \
             -archivePath build/SequelPG.xcarchive \
             CODE_SIGN_IDENTITY="-"
@@ -109,6 +109,7 @@ jobs:
             find build/SequelPG.xcarchive -name "*.app" -type d
             exit 1
           fi
+          bash Scripts/check-release-size.sh "$APP_PATH"
           mkdir -p dmg_content
           cp -R "$APP_PATH" dmg_content/
           ln -s /Applications dmg_content/Applications

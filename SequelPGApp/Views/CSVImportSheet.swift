@@ -280,9 +280,9 @@ struct CSVImportSheet: View {
         do {
             let loaded = try await Task.detached {
                 let reader = try CSVRecordReader(url: input.file, delimiter: input.delimiter)
-                guard let first = try reader.nextRecord() else { throw AppError.importFailed("The CSV file is empty.") }
+                guard let first = try reader.nextRecord(sample: !input.hasHeader) else { throw AppError.importFailed("The CSV file is empty.") }
                 return try Preview(input: input, header: input.hasHeader ? first : nil,
-                                   sample: input.hasHeader ? reader.nextRecord() : first)
+                                   sample: input.hasHeader ? reader.nextRecord(sample: true) : first)
             }.value
             guard !Task.isCancelled, previewInput == input else { return }
 

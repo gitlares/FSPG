@@ -2,6 +2,15 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
+## 0.1.0-beta.10 · Build 53
+
+- **Smaller download.** The Mac app takes about 69 MiB on disk, down from 114 MiB in Beta 9. It still includes `pg_dump` and `psql` for PostgreSQL 15 through 19.
+- **Large query results.** Scroll through wide results without rerunning SQL. FSPG uses private temporary storage for large values and rows beyond its in-memory budget. The SQL preview still shows up to 2,000 rows.
+- **Full cell values.** Double-click a shortened text cell or choose **Open Full Value…** to read the original. **Export Preview** includes shortened text. Use **Run & Export All** for the full result of a read-only query.
+- **CSV imports.** Stream large fields in chunks, including quoted values with line breaks. Choose a single transaction for the whole import or commit one row at a time.
+- **Diagram exports.** Save large PNGs at the selected scale. FSPG renders them in strips and lets you cancel before replacing the destination file.
+- **Editing fixes.** Formatting JSON in the background preserves edits you have already made. Updates and deletes reject incomplete primary keys.
+
 ## 0.1.0-beta.9 · Build 52
 
 - Open schema diagrams at 50% zoom. Keep table columns and their foreign-key connections visible when zooming out. Use **Fit** to frame the whole schema.

@@ -238,8 +238,10 @@ actor MockDatabaseClient: PostgresClientProtocol {
         return stubbedApproximateRowCount
     }
 
+    private(set) var schemaLoadCount = 0
     var shouldThrowOnListAllSchemaObjects = false
     func listAllSchemaObjects(schema: String) async throws -> SchemaObjects {
+        schemaLoadCount += 1
         lastListAllSchemaObjectsSchema = schema
         if shouldThrowOnListAllSchemaObjects { throw AppError.queryFailed("mock schema objects error") }
         return SchemaObjects(
@@ -1118,15 +1120,10 @@ final class AppViewModelTests: AppViewModelTestCase {
         let key = vm.navigatorVM.schemaKey("testdb", "public")
         XCTAssertTrue(vm.navigatorVM.loadedKeys.contains(key))
 
-        // Clear the tracking to verify no new calls are made
-        await mockDB.clearAllRunQuerySQLs()
-
+        let before = await mockDB.schemaLoadCount
         await vm.loadSchemaObjects(db: "testdb", schema: "public")
-
-        // Should not have called listTables again since schema is already loaded
-        let lastTablesSchema = await mockDB.lastListTablesSchema
-        // lastListTablesSchema was set during connect, but no new call should have been made
-        // We verify by checking the schema is still in loadedKeys
+        let after = await mockDB.schemaLoadCount
+        XCTAssertEqual(after, before)
         XCTAssertTrue(vm.navigatorVM.loadedKeys.contains(key))
     }
 

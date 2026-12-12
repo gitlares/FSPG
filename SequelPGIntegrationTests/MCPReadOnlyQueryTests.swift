@@ -146,7 +146,7 @@ final class MCPReadOnlyQueryTests: IntegrationTestCase {
         let keychain = InMemoryKeychainService()
         let suite = "MCPReadOnlyQueryTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let profile = TestCluster.profile(.pg18, role: .readonly)
         try keychain.save(password: TestCluster.password(.readonly) ?? "", forKey: profile.keychainKey)
         let store = ConnectionStore(defaults: defaults)
@@ -183,7 +183,7 @@ final class MCPReadOnlyQueryTests: IntegrationTestCase {
         let keychain = InMemoryKeychainService()
         let suite = "MCPRelationshipAudit.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let profile = TestCluster.profile(.pg18, role: .readonly)
         try keychain.save(password: TestCluster.password(.readonly) ?? "", forKey: profile.keychainKey)
         let store = ConnectionStore(defaults: defaults)
@@ -245,7 +245,7 @@ final class MCPReadOnlyQueryTests: IntegrationTestCase {
         let keychain = InMemoryKeychainService()
         let suite = "MCPDependencyInspection.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
         let profile = TestCluster.profile(.pg18, role: .readonly)
         try keychain.save(password: TestCluster.password(.readonly) ?? "", forKey: profile.keychainKey)
         let store = ConnectionStore(defaults: defaults)

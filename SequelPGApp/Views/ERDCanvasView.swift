@@ -273,10 +273,9 @@ private struct CanvasZoomInput: NSViewRepresentable {
             removeMonitor()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.magnify, .scrollWheel]) { [weak self] event in
-                MainActor.assumeIsolated {
-                    guard let self else { return event }
-                    return self.handle(event)
-                }
+                // Local event monitors run on the main thread. Only return a Sendable flag.
+                let consumed = MainActor.assumeIsolated { self?.handle(event) == nil && self != nil }
+                return consumed ? nil : event
             }
         }
 

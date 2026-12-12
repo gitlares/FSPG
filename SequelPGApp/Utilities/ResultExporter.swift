@@ -27,7 +27,7 @@ enum ResultExportFormat: String, Sendable, CaseIterable, Identifiable {
 
 /// Writes a result snapshot incrementally, publishing the file only after the last write succeeds.
 enum ResultExporter {
-    static func write(columns: [String], rows: [[CellValue]], format: ResultExportFormat, to url: URL) throws {
+    static func write(columns: [String], rows: some Sequence<[CellValue]>, format: ResultExportFormat, to url: URL) throws {
         let writer = try Writer(format: format, to: url)
         writer.setColumns(columns)
         for row in rows { try writer.append(row) }

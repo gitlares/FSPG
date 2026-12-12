@@ -83,9 +83,9 @@ enum ResultsTabKind: Sendable, CaseIterable {
             return
         }
 
-        let sorted = result.rows.enumerated().sorted { a, b in
-            let lhs = a.element[colIdx]
-            let rhs = b.element[colIdx]
+        let sorted = result.rows.indices.map { (offset: $0, value: result.rows.cell($0, colIdx)) }.sorted { a, b in
+            let lhs = a.value
+            let rhs = b.value
             if lhs.isNull && rhs.isNull { return a.offset < b.offset }
             if lhs.isNull { return !sortAscending }
             if rhs.isNull { return sortAscending }
@@ -96,7 +96,7 @@ enum ResultsTabKind: Sendable, CaseIterable {
 
         _sortedResult = QueryResult(
             columns: result.columns,
-            rows: sorted.map(\.element),
+            snapshot: result.rows.ordered(by: sorted.map(\.offset)),
             executionTime: result.executionTime,
             rowsAffected: result.rowsAffected,
             isTruncated: result.isTruncated

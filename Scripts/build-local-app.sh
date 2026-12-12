@@ -11,7 +11,7 @@ if [[ -e "$out/FSPG.app" ]]; then
     exit 1
 fi
 Scripts/build-pg-tools.sh
-xcodebuild -scheme SequelPG -configuration Release -destination 'platform=macOS,arch=arm64' \
+xcodebuild -scheme SequelPG -configuration Release ENABLE_CODE_COVERAGE=NO -destination 'platform=macOS,arch=arm64' \
     -derivedDataPath "$derived" CODE_SIGN_IDENTITY=- build
 mkdir -p "$out"
 staging=$(mktemp -d "$out/.package.XXXXXX")
@@ -28,6 +28,7 @@ cp SequelPGApp/Resources/SequelPGApp.entitlements "$local_entitlements"
 codesign --force --sign - --options runtime --entitlements "$local_entitlements" "$app"
 rm "$local_entitlements"
 codesign --verify --deep --strict "$app"
+bash Scripts/check-release-size.sh "$app"
 (cd "$staging" && du -sk FSPG.app) > "$staging/size-after-kib.txt"
 for binary in "$work"/Contents/Helpers/*; do
     file=${binary#"$work/Contents/"}

@@ -35,6 +35,7 @@ struct ERDExportSheet: View {
 
     @State private var format: Format = .png
     @State private var pngScale: Double = 2
+    @State private var rasterJob: Task<Void, Never>?
     @State private var errorMessage: String?
 
     private var tableCount: Int { erdVM.visibleNodes.count }
@@ -81,16 +82,18 @@ struct ERDExportSheet: View {
 
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }
+                if rasterJob != nil { ProgressView().controlSize(.small) }
+                Button("Cancel") { rasterJob?.cancel(); dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Export…") { export() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .disabled(tableCount == 0)
+                    .disabled(tableCount == 0 || rasterJob != nil)
             }
         }
         .padding(24)
         .frame(width: 420)
+        .onDisappear { rasterJob?.cancel() }
     }
 
     private func export() {
@@ -113,6 +116,23 @@ struct ERDExportSheet: View {
         guard let url = FilePanels.chooseSaveURL(panel) else { return }
 
         do {
+            if format == .png, !ERDImageExporter.fitsSingleBitmap(size: ERDGeometry.contentBounds(of: nodes), scale: pngScale) {
+                guard let pdf = ERDImageExporter.pdfData(nodes: nodes, edges: edges) else { throw ExportError.renderFailed }
+                let scale = pngScale
+                rasterJob = Task {
+                    defer { rasterJob = nil }
+                    let worker = Task.detached(priority: .userInitiated) {
+                        try DiagramPNG.write(pdf: pdf, scale: scale, to: url)
+                    }
+                    do {
+                        try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+                        if !Task.isCancelled { dismiss() }
+                    } catch {
+                        if !Task.isCancelled { errorMessage = error.localizedDescription }
+                    }
+                }
+                return
+            }
             let data = try render(nodes: nodes, edges: edges)
             try data.write(to: url, options: .atomic)
             dismiss()

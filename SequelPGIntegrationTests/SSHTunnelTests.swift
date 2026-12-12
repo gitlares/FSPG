@@ -121,7 +121,7 @@ final class SSHTunnelTests: IntegrationTestCase {
     }
 
     func testUnknownHostKeyExplainsHowToTrustIt() async throws {
-        try await withKnownHosts("") {
+        await withKnownHosts("") {
             let client = DatabaseClient()
             let error = await assertThrowsAsync {
                 try await client.connect(
@@ -138,7 +138,7 @@ final class SSHTunnelTests: IntegrationTestCase {
         // A syntactically valid but different ed25519 key for the same host.
         let wrongKey = try String(contentsOfFile: TestCluster.sshWrongKeyPath + ".pub", encoding: .utf8)
             .split(separator: " ").prefix(2).joined(separator: " ")
-        try await withKnownHosts("[127.0.0.1]:\(TestCluster.config.ssh.port) \(wrongKey)\n") {
+        await withKnownHosts("[127.0.0.1]:\(TestCluster.config.ssh.port) \(wrongKey)\n") {
             let client = DatabaseClient()
             let error = await assertThrowsAsync {
                 try await client.connect(

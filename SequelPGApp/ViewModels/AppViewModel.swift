@@ -703,8 +703,9 @@ struct CascadeDeleteBuilder {
         }
         adjustSubTabForObjectType(object, isFirstOpen: isFirstOpen)
 
-        await loadOpeningColumns(object, tabID: tab.id)
-        async let extras: Void = loadTableExtras(object, tabID: tab.id)
+        let openingID = tab.id
+        await loadOpeningColumns(object, tabID: openingID)
+        async let extras: Void = loadTableExtras(object, tabID: openingID)
         openingTabIDs.remove(tab.id)
         if activeTabId == tab.id { await loadInitialContentIfNeeded() }
         if activeTabId == tab.id { loadRowCountIfNeeded(for: tab.id, object: object) }
@@ -1639,7 +1640,7 @@ struct CascadeDeleteBuilder {
 
         let newValue = Self.cellValueFromText(newText)
 
-        guard let sql = buildUpdateSQL(
+        guard let sql = RowMutationSQL.buildUpdateSQL(
             schema: object.schema, table: object.name,
             columnName: result.columns[columnIndex], newValue: newValue,
             originalRow: result.rows[rowIndex], resultColumns: result.columns,
@@ -1669,7 +1670,7 @@ struct CascadeDeleteBuilder {
         let actualRowIndex = queryVM.originalRowIndex(rowIndex)
         let newValue = Self.cellValueFromText(newText)
 
-        guard let sql = buildUpdateSQL(
+        guard let sql = RowMutationSQL.buildUpdateSQL(
             schema: tableRef.schema, table: tableRef.table,
             columnName: result.columns[columnIndex], newValue: newValue,
             originalRow: result.rows[actualRowIndex], resultColumns: result.columns,
@@ -1755,7 +1756,7 @@ struct CascadeDeleteBuilder {
         guard canDuplicateContentRow, let table = navigatorVM.selectedObject,
               let result = tableVM.contentResult, result.revision == revision,
               result.rows.indices.contains(index),
-              let conditions = buildDeletePredicate(
+              let conditions = RowMutationSQL.keyPredicate(
                   originalRow: result.rows[index], resultColumns: result.columns,
                   pkColumnNames: tableVM.columns.filter(\.isPrimaryKey).map(\.name)
               ) else { return }
@@ -1776,7 +1777,7 @@ struct CascadeDeleteBuilder {
         }
         let keys = tableVM.columns.filter(\.isPrimaryKey).map(\.name)
         let predicates = indexes.compactMap {
-            buildDeletePredicate(originalRow: result.rows[$0], resultColumns: result.columns, pkColumnNames: keys)
+            RowMutationSQL.keyPredicate(originalRow: result.rows[$0], resultColumns: result.columns, pkColumnNames: keys)
         }
         guard predicates.count == indexes.count else {
             errorMessage = "Cannot delete: primary key columns missing from result"
@@ -1825,7 +1826,7 @@ struct CascadeDeleteBuilder {
         guard !pkColumns.isEmpty, rowIndex < result.rows.count else { return }
 
         let originalRow = result.rows[rowIndex]
-        guard let sql = buildDeleteSQL(
+        guard let sql = RowMutationSQL.buildDeleteSQL(
             schema: object.schema,
             table: object.name,
             originalRow: originalRow,
@@ -1871,7 +1872,7 @@ struct CascadeDeleteBuilder {
         guard !pkColumns.isEmpty, actualRowIndex < result.rows.count else { return }
 
         let originalRow = result.rows[actualRowIndex]
-        guard let sql = buildDeleteSQL(
+        guard let sql = RowMutationSQL.buildDeleteSQL(
             schema: tableRef.schema,
             table: tableRef.table,
             originalRow: originalRow,
@@ -2101,7 +2102,7 @@ struct CascadeDeleteBuilder {
                 return
             }
 
-            let deleteSQL = builder.makeDeleteSQL(from: fkResult.rows)
+            let deleteSQL = builder.makeDeleteSQL(from: Array(fkResult.rows))
 
             // PostgresNIO's extended query protocol cannot execute multiple
             // statements in one call — sending "BEGIN; DELETE …; COMMIT;" as a
@@ -2329,72 +2330,5 @@ struct CascadeDeleteBuilder {
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    private func buildDeleteSQL(
-        schema: String,
-        table: String,
-        originalRow: [CellValue],
-        resultColumns: [String],
-        pkColumnNames: [String]
-    ) -> String? {
-        guard let predicate = buildDeletePredicate(
-            originalRow: originalRow, resultColumns: resultColumns, pkColumnNames: pkColumnNames
-        ) else { return nil }
-        return "DELETE FROM \(quoteIdent(schema)).\(quoteIdent(table)) WHERE \(predicate)"
-    }
-
-    private func buildDeletePredicate(
-        originalRow: [CellValue], resultColumns: [String], pkColumnNames: [String]
-    ) -> String? {
-        guard !pkColumnNames.isEmpty else { return nil }
-        var conditions: [String] = []
-        for name in pkColumnNames {
-            guard let index = resultColumns.firstIndex(of: name), originalRow.indices.contains(index),
-                  originalRow[index].isCompleteForSQL else { return nil }
-            let value = originalRow[index]
-            let field = quoteIdent(name)
-            conditions.append(value.isNull ? "\(field) IS NULL" : "\(field) = \(quoteLiteral(value))")
-        }
-        return conditions.joined(separator: " AND ")
-    }
-
-    private func buildUpdateSQL(
-        schema: String,
-        table: String,
-        columnName: String,
-        newValue: CellValue,
-        originalRow: [CellValue],
-        resultColumns: [String],
-        pkColumnNames: [String],
-        columnInfo: [ColumnInfo] = []
-    ) -> String? {
-        let columnInfoByName = Dictionary(columnInfo.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let targetType = columnInfoByName[columnName]?.dataType
-        let setClause: String
-        if let dataType = targetType {
-            setClause = "\(quoteIdent(columnName)) = \(quoteLiteralTyped(newValue, dataType: dataType))"
-        } else {
-            setClause = "\(quoteIdent(columnName)) = \(quoteLiteral(newValue))"
-        }
-
-        var whereParts: [String] = []
-        for pkName in pkColumnNames {
-            guard let idx = resultColumns.firstIndex(of: pkName) else {
-                // PK column missing from result — cannot build safe WHERE clause
-                return nil
-            }
-            let val = originalRow[idx]
-            if val.isNull {
-                whereParts.append("\(quoteIdent(pkName)) IS NULL")
-            } else {
-                whereParts.append("\(quoteIdent(pkName)) = \(quoteLiteral(val))")
-            }
-        }
-
-        guard !whereParts.isEmpty else { return nil }
-
-        let whereClause = whereParts.joined(separator: " AND ")
-        return "UPDATE \(quoteIdent(schema)).\(quoteIdent(table)) SET \(setClause) WHERE \(whereClause)"
     }
 }

@@ -70,16 +70,18 @@ enum PostgresTypeDecoder {
         return try? cell.decode(String.self)
     }
 
-    private static func truncate(_ s: String) -> String {
-        // s.utf8.count is O(1) on native Swift strings, whereas s.count is O(N)
-        // because Character grapheme-cluster counting walks the whole scalar
-        // view. This runs once per cell for every page load — 6,000+ calls per
-        // 200×30 page — so the O(N) form was a measurable hit on large blobs.
-        // The 10 000-char cap is a soft display cap; using the byte count
-        // instead of grapheme count means a string with multi-byte characters
-        // gets truncated slightly sooner, which is acceptable for a preview.
-        guard s.utf8.count > 10_000 else { return s }
-        return String(s.prefix(10_000)) + "…"
+    /// Keep display strings bounded even for multi-byte or combining characters.
+    /// Finish the last UTF-8 scalar so the preview stays valid and isCompleteForSQL
+    /// can distinguish it from a complete value ending in an ellipsis.
+    static func truncate(_ s: String) -> String {
+        let bytes = s.utf8
+        guard bytes.count > 10_000 else { return s }
+        var end = bytes.index(bytes.startIndex, offsetBy: 10_000)
+        while end != bytes.endIndex && bytes[end] & 0xC0 == 0x80 {
+            bytes.formIndex(after: &end)
+        }
+        guard end != bytes.endIndex else { return s }
+        return String(decoding: bytes[..<end], as: UTF8.self) + "…"
     }
 
     /// Recursive binary decoder. Maps PG's wire format for one value of `type`

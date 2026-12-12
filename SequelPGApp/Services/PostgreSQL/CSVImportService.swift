@@ -37,7 +37,6 @@ enum CSVImportService {
         let stage = "pg_temp." + quoteIdent(stageName)
         let columns = request.destinationColumns
         let projection = columns.map(quoteIdent).joined(separator: ", ")
-        let includedFields = request.mapping.indices.filter { request.mapping[$0] != nil }
         try await connection.query(
             PostgresQuery(unsafeSQL: "CREATE TEMP TABLE \(quoteIdent(stageName)) ON COMMIT DROP AS SELECT \(projection) FROM \(target) WITH NO DATA"),
             logger: logger
@@ -50,25 +49,7 @@ enum CSVImportService {
         try await connection.query("SET LOCAL search_path = pg_temp, pg_catalog", logger: logger)
         var inputRows = 0
         try await connection.copyFrom(table: stageName, logger: logger) { writer in
-            var buffer = ByteBuffer()
-            while let fields = try reader.nextRecord() {
-                try validateCSVFields(fields, for: request, record: reader.recordNumber)
-                for (position, field) in includedFields.enumerated() {
-                    if position > 0 { buffer.writeInteger(UInt8(9)) }
-                    if let value = fields[field] {
-                        Self.writeCopyField(value, into: &buffer)
-                    } else {
-                        buffer.writeString("\\N")
-                    }
-                }
-                buffer.writeInteger(UInt8(10))
-                inputRows += 1
-                if buffer.readableBytes >= 64 * 1024 {
-                    try await writer.write(buffer)
-                    buffer.clear()
-                }
-            }
-            if buffer.readableBytes > 0 { try await writer.write(buffer) }
+            inputRows = try await stream(reader, request: request, to: writer)
         }
         let restored = try await connection.query("SELECT pg_catalog.set_config('search_path', \(originalPath), true)", logger: logger)
         for try await _ in restored {}
@@ -108,9 +89,46 @@ enum CSVImportService {
         return CSVImportResult(inputRows: inputRows, affectedRows: affectedRows, unmatchedRows: unmatchedRows)
     }
 
-    private static func validateCSVFields(_ fields: [String?], for request: CSVImportRequest, record: Int) throws {
-        guard fields.count == request.mapping.count else {
-            throw AppError.importFailed("CSV record \(record) has \(fields.count) fields. Expected \(request.mapping.count).")
+    /// Feed COPY incrementally, even when a single quoted value spans many
+    /// buffers. The optional prefix is the small-row fast path's lookahead.
+    private static func stream(_ reader: CSVRecordReader, request: CSVImportRequest,
+                               to writer: PostgresCopyFromWriter, prefix: [CSVRecordReader.Part] = []) async throws -> Int {
+        var buffer = ByteBuffer()
+        var rows = 0
+        var index = 0
+        let last = request.mapping.lastIndex { $0 != nil }
+        while true {
+            let part: CSVRecordReader.Part
+            if index < prefix.count {
+                part = prefix[index]
+                index += 1
+            } else if let next = try reader.nextPart() { part = next }
+            else { break }
+            try validate(part, request, reader)
+            if request.mapping[part.column] != nil {
+                if let text = part.text { writeCopyField(text, into: &buffer) }
+                else { buffer.writeString("\\N") }
+                if part.endsField && part.column != last { buffer.writeInteger(UInt8(9)) }
+            }
+            if part.endsRecord {
+                buffer.writeInteger(UInt8(10))
+                rows += 1
+            }
+            if buffer.readableBytes >= 65_536 {
+                try await writer.write(buffer)
+                buffer.clear()
+            }
+            if part.endsRecord && !prefix.isEmpty { break }
+        }
+        if buffer.readableBytes > 0 { try await writer.write(buffer) }
+        return rows
+    }
+
+    private static func validate(_ part: CSVRecordReader.Part, _ request: CSVImportRequest, _ reader: CSVRecordReader) throws {
+        guard request.mapping.indices.contains(part.column),
+              !part.endsRecord || part.column + 1 == request.mapping.count else {
+            let record = reader.recordNumber + (part.endsRecord ? 0 : 1)
+            throw AppError.importFailed("CSV record \(record) has \(part.column + 1) fields. Expected \(request.mapping.count).")
         }
     }
 
@@ -122,7 +140,6 @@ enum CSVImportService {
         let target = quoteIdent(request.table.schema) + "." + quoteIdent(request.table.name)
         let columns = request.destinationColumns
         let projection = columns.map(quoteIdent).joined(separator: ", ")
-        let includedFields = request.mapping.indices.filter { request.mapping[$0] != nil }
 
         // Resolve types on the same connection that will parse the text inputs.
         // Leave type modifiers to the destination assignment: an explicit
@@ -146,7 +163,7 @@ enum CSVImportService {
 
         let seenName = "sequelpg_csv_seen_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let seen = "pg_temp." + quoteIdent(seenName)
-        let sql: String
+        let sourceSQL: (String) -> String
         if request.mode == .update {
             let keys = request.matchColumns.map(quoteIdent)
             let keyProjection = keys.joined(separator: ", ")
@@ -165,8 +182,8 @@ enum CSVImportService {
             let missingKey = keys.map { "s.\($0) IS NULL" }.joined(separator: " OR ")
             let assignments = columns.filter { !request.matchColumns.contains($0) }
                 .map { "\(quoteIdent($0)) = s.\(quoteIdent($0))" }.joined(separator: ", ")
-            sql = """
-                WITH source (\(projection)) AS MATERIALIZED (VALUES (\(values))),
+            sourceSQL = { source in """
+                WITH source (\(projection)) AS MATERIALIZED (\(source)),
                 candidates AS MATERIALIZED (
                     SELECT t.tableoid, t.ctid FROM \(target) t, source s WHERE \(match) LIMIT 2
                 ),
@@ -186,30 +203,48 @@ enum CSVImportService {
                 SELECT \(missingKey), EXISTS (SELECT 1 FROM accepted),
                        (SELECT count FROM matches), (SELECT count(*) FROM applied)
                 FROM source s
-                """
+                """ }
         } else {
-            sql = """
-                WITH applied AS (INSERT INTO \(target) (\(projection)) VALUES (\(values)) RETURNING 1)
+            sourceSQL = { source in """
+                WITH applied AS (INSERT INTO \(target) (\(projection)) \(source) RETURNING 1)
                 SELECT false, true, 1::bigint, count(*) FROM applied
-                """
+                """ }
         }
 
         var inputRows = 0
         var affectedRows = 0
         var unmatchedRows = 0
         do {
-            while let fields = try reader.nextRecord() {
+            let smallSQL = sourceSQL("VALUES (\(values))")
+            while let first = try reader.nextPart() {
                 try Task.checkCancellation()
-                try validateCSVFields(fields, for: request, record: reader.recordNumber)
-                var binds = PostgresBindings()
-                for field in includedFields {
-                    if let value = fields[field] { binds.append(value) } else { binds.appendNull() }
+                var prefix = [first]
+                var size = first.text?.utf8.count ?? 0
+                while prefix.last?.endsRecord == false, size < 65_536, let part = try reader.nextPart() {
+                    try validate(part, request, reader)
+                    prefix.append(part)
+                    size += part.text?.utf8.count ?? 0
                 }
-                let query = PostgresQuery(unsafeSQL: sql, binds: binds)
+                try validate(first, request, reader)
+                let large = size >= 65_536
+                var binds = PostgresBindings()
+                if !large {
+                    for part in prefix where request.mapping[part.column] != nil {
+                        if let value = part.text { binds.append(value) } else { binds.appendNull() }
+                    }
+                }
+                let stageName = "sequelpg_one_" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+                let source = "SELECT \(projection) FROM pg_temp.\(quoteIdent(stageName))"
+                let query = PostgresQuery(unsafeSQL: large ? sourceSQL(source) : smallSQL, binds: binds)
+                let initial = prefix
                 // Commit each record independently and count it only after COMMIT succeeds.
                 // Deferred constraints can fail at COMMIT after the query returns its rows.
                 let (missingKey, accepted, matches, affected) = try await Task.detached {
                     try await PostgresSession.withTransaction(on: connection, begin: "BEGIN") {
+                        if large {
+                            try await streamOne(initial, reader: reader, request: request, table: target,
+                                                projection: projection, name: stageName, on: connection)
+                        }
                         let rows = try await connection.query(query, logger: logger)
                         var summary = (false, true, 0, 0)
                         for try await row in rows { summary = try row.decode((Bool, Bool, Int, Int).self) }
@@ -233,6 +268,22 @@ enum CSVImportService {
         }
         if request.mode == .update { await dropCSVSeenTable(seen, on: connection) }
         return CSVImportResult(inputRows: inputRows, affectedRows: affectedRows, unmatchedRows: unmatchedRows)
+    }
+
+    private static func streamOne(_ prefix: [CSVRecordReader.Part], reader: CSVRecordReader,
+                                  request: CSVImportRequest, table: String, projection: String,
+                                  name: String, on connection: PostgresConnection) async throws {
+        let logger = connection.logger
+        try await connection.query(PostgresQuery(unsafeSQL: """
+            CREATE TEMP TABLE \(quoteIdent(name)) ON COMMIT DROP AS SELECT \(projection) FROM \(table) WITH NO DATA
+            """), logger: logger)
+        let path = try await PostgresSession.firstString(connection.query("SHOW search_path", logger: logger)) ?? ""
+        try await connection.query("SET LOCAL search_path = pg_temp, pg_catalog", logger: logger)
+        try await connection.copyFrom(table: name, logger: logger) { writer in
+            _ = try await stream(reader, request: request, to: writer, prefix: prefix)
+        }
+        let restored = try await connection.query("SELECT pg_catalog.set_config('search_path', \(path), true)", logger: logger)
+        for try await _ in restored {}
     }
 
     private static func dropCSVSeenTable(_ table: String, on connection: PostgresConnection) async {

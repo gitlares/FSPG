@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import SequelPG
 
@@ -403,5 +404,93 @@ final class ConnectionProfileDisplayNameTests: XCTestCase {
     func testDisplayNameFallsBackToUntitled() {
         XCTAssertEqual(ConnectionProfile(name: "", host: "h", port: 5432, database: "d", username: "u").displayName, "Untitled")
         XCTAssertEqual(ConnectionProfile(name: "Prod", host: "h", port: 5432, database: "d", username: "u").displayName, "Prod")
+    }
+}
+
+final class LightweightClientTests: XCTestCase {
+    func testBudgetAccountsForUTF8AndCellStorageWithoutAcceptingPartialRows() {
+        let bytes = MemoryLayout<[CellValue]>.stride + 2 * MemoryLayout<CellValue>.stride + 2
+        var budget = ResultBudget(bytes: bytes)
+        XCTAssertFalse(budget.accept([.null, .text("猫")]))
+        XCTAssertEqual(budget.remaining, bytes)
+        XCTAssertTrue(budget.accept([.null, .text("é")]))
+        XCTAssertEqual(budget.remaining, 0)
+        XCTAssertFalse(budget.accept([.null]))
+    }
+
+    func testPagingKeepsOrderEditsAndFullValues() throws {
+        var builder = QueryRowBuilder(bytes: 100)
+        try builder.append([.text("first")], preview: true)
+        let text = String(repeating: "🐘", count: 5000)
+        try builder.append([.text(text), .null, .text("")], preview: true)
+        try builder.append([.text("last")], preview: true)
+        let rows = try builder.finish()
+        var sorted = rows.ordered(by: [2, 1, 0])
+        XCTAssertTrue(rows.usesDisk)
+        XCTAssertEqual(sorted[0], [.text("last")])
+        XCTAssertEqual(sorted[2], [.text("first")])
+        XCTAssertEqual(sorted[1], [.text(PostgresTypeDecoder.truncate(text)), .null, .text("")])
+        XCTAssertEqual(sorted.cell(1, 0, full: true), .text(text))
+        sorted.replace(row: 1, column: 0, value: .text("edited"))
+        XCTAssertFalse(sorted.hasFullText(row: 1, column: 0))
+        XCTAssertEqual(sorted[1][0], .text("edited"))
+        XCTAssertEqual(rows.cell(1, 0, full: true), .text(text))
+    }
+
+    func testUTF8PreviewAndUnsafeKey() {
+        let prefix = String(repeating: "x", count: 9999)
+        let text = PostgresTypeDecoder.truncate(prefix + "🐘" + String(repeating: "é", count: 6000))
+        XCTAssertEqual(text, prefix + "🐘…")
+        XCTAssertEqual(PostgresTypeDecoder.truncate(prefix + "🐘"), prefix + "🐘")
+        for key in [[CellValue.text(text)], [.text("<binary>")], []] {
+            XCTAssertNil(RowMutationSQL.buildUpdateSQL(schema: "public", table: "t", columnName: "v",
+                newValue: .text("new"), originalRow: key, resultColumns: ["id"], pkColumnNames: ["id"]))
+        }
+    }
+
+    func testCSVChunksPreserveQuotedUTF8AndCheckMalformedInput() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let text = String(repeating: "a", count: 65_535) + "🐘"
+        try Data("\"\(text)\"\"x\nz\",,\"\"\r\nok".utf8).write(to: url)
+        let reader = try CSVRecordReader(url: url, delimiter: .comma)
+        XCTAssertEqual(try reader.nextRecord(), [text + "\"x\nz", nil, ""])
+        XCTAssertEqual(try reader.nextRecord(), ["ok"])
+        XCTAssertNil(try reader.nextRecord())
+        try Data(("\"" + text).utf8).write(to: url)
+        XCTAssertThrowsError(try CSVRecordReader(url: url, delimiter: .comma).nextRecord())
+    }
+
+    func testStripPNGPreservesOrientationAndScale() throws {
+        let output = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: output) }
+        let pdf = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 40, height: 30)
+        let consumer = try XCTUnwrap(CGDataConsumer(data: pdf as CFMutableData))
+        let ctx = try XCTUnwrap(CGContext(consumer: consumer, mediaBox: &box, nil))
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 15, width: 40, height: 15))
+        ctx.setFillColor(red: 0, green: 0, blue: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 15))
+        ctx.endPDFPage()
+        ctx.closePDF()
+        try DiagramPNG.write(pdf: pdf as Data, scale: 2, to: output, stripBytes: 2240)
+        let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: output)))
+        XCTAssertEqual(image.pixelsWide, 80)
+        XCTAssertEqual(image.pixelsHigh, 60)
+        for y in 0..<60 {
+            let color = try XCTUnwrap(image.colorAt(x: 10, y: y)?.usingColorSpace(.deviceRGB))
+            XCTAssertGreaterThan(y < 30 ? color.redComponent : color.blueComponent, 0.9)
+        }
+    }
+
+    @MainActor
+    func testRasterBudgetIncludesScaleAndRejectsInvalidDimensions() {
+        let size = CGSize(width: 4096, height: 2048)
+        XCTAssertTrue(ERDImageExporter.fitsSingleBitmap(size: size, scale: 2))
+        XCTAssertFalse(ERDImageExporter.fitsSingleBitmap(size: size, scale: 3))
+        XCTAssertFalse(ERDImageExporter.fitsSingleBitmap(size: .zero, scale: 1))
+        XCTAssertFalse(ERDImageExporter.fitsSingleBitmap(size: size, scale: .infinity))
     }
 }

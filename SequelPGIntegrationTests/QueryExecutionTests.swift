@@ -22,6 +22,21 @@ final class QueryExecutionTests: IntegrationTestCase {
         XCTAssertEqual(result.column("id").last ?? nil, "2000")
     }
 
+    func testWidePreviewPagesWithoutReplayingSQL() async throws {
+        let client = try await connect()
+        let result = try await client.runQuery(
+            "SELECT n, repeat('x', 10000), repeat('y', 10000) FROM generate_series(1, 1900) n",
+            maxRows: 2000, timeout: 30
+        )
+        XCTAssertTrue(result.rows.usesDisk)
+        XCTAssertFalse(result.isTruncated)
+        XCTAssertEqual(result.rowCount, 1900)
+        XCTAssertEqual(result.rows[1899][0], .text("1900"))
+        XCTAssertEqual(result.rows[1899][2].displayString.count, 10_000)
+        let value = try await client.scalar("SELECT 42")
+        XCTAssertEqual(value, "42")
+    }
+
     func testFullQueryExportBypassesPreviewLimits() async throws {
         let client = try await connect()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -281,7 +296,9 @@ final class QueryExecutionTests: IntegrationTestCase {
 
     func testLongTextIsCappedForDisplay() async throws {
         let client = try await connect()
-        let value = try await client.scalar("SELECT repeat('x', 20000)")
+        let result = try await client.exec("SELECT repeat('x', 20000)")
+        XCTAssertEqual(result.rows.cell(0, 0, full: true).displayString.count, 20_000)
+        let value = result.rows.first?.first?.displayString
         XCTAssertEqual(value?.count, 10_001, "10 000 characters plus an ellipsis")
         XCTAssertTrue(value?.hasSuffix("…") == true)
     }

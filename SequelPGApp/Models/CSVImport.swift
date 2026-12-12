@@ -86,6 +86,19 @@ final class CSVRecordReader {
         case start, unquoted, quoted, afterQuote
     }
 
+    /// A field is delivered in independently valid UTF-8 chunks. Only final
+    /// chunks can terminate a field or record. nil means SQL NULL.
+    struct Part {
+        let text: String?
+        let column: Int
+        let endsField: Bool
+        let endsRecord: Bool
+    }
+
+    private var state = FieldState.start
+    private var column = 0
+    private var started = false
+    private var bytes = [UInt8]()
     private let file: FileHandle
     private let delimiter: UInt8
     private var buffer = Data()
@@ -103,47 +116,42 @@ final class CSVRecordReader {
 
     deinit { try? file.close() }
 
-    func nextRecord() throws -> [String?]? {
-        var fields: [String?] = []
-        var bytes: [UInt8] = []
-        var state = FieldState.start
-        var started = false
-
-        func finishField() throws {
-            if state == .start {
-                fields.append(nil)
-            } else {
-                guard let value = String(bytes: bytes, encoding: .utf8), !bytes.contains(0) else {
-                    throw malformed("Fields must be valid UTF-8 text.")
-                }
-                fields.append(value)
+    /// Only header comparison and the mapping sample need an array of strings.
+    func nextRecord(sample: Bool = false) throws -> [String?]? {
+        var fields = [String?]()
+        var value = ""
+        while let part = try nextPart() {
+            if let text = part.text {
+                if !sample { value += text }
+                else if value.utf8.count < 512 { value += String(decoding: text.utf8.prefix(512), as: UTF8.self) }
             }
-            bytes.removeAll(keepingCapacity: true)
-            state = .start
+            if part.endsField {
+                fields.append(part.text == nil ? nil : value)
+                value = ""
+            }
+            if part.endsRecord { return fields }
         }
+        return nil
+    }
 
+    func nextPart() throws -> Part? {
         while let byte = try nextByte() {
             if skipLineFeed {
                 skipLineFeed = false
                 if byte == 10 { continue }
             }
             started = true
+            guard byte != 0 else { throw malformed("Fields cannot contain a zero byte.") }
             if state == .quoted {
-                if byte == 34 {
-                    state = .afterQuote
-                } else {
-                    bytes.append(byte)
-                }
+                if byte == 34 { state = .afterQuote } else { bytes.append(byte) }
             } else if state == .afterQuote, byte == 34 {
                 bytes.append(byte)
                 state = .quoted
             } else if byte == delimiter {
-                try finishField()
+                return try finishField(end: false)
             } else if byte == 10 || byte == 13 {
-                try finishField()
                 skipLineFeed = byte == 13
-                recordNumber += 1
-                return fields
+                return try finishField(end: true)
             } else if state == .start, byte == 34 {
                 state = .quoted
             } else {
@@ -151,13 +159,33 @@ final class CSVRecordReader {
                 state = .unquoted
                 bytes.append(byte)
             }
+            // Allow up to three more bytes to complete a split scalar.
+            if bytes.count >= 65_536 {
+                if let text = String(bytes: bytes, encoding: .utf8) {
+                    bytes.removeAll(keepingCapacity: true)
+                    return Part(text: text, column: column, endsField: false, endsRecord: false)
+                }
+                if bytes.count >= 65_539 { throw malformed("Fields must be valid UTF-8 text.") }
+            }
         }
-
         guard started else { return nil }
         guard state != .quoted else { throw malformed("A quoted field is missing its closing quote.") }
-        try finishField()
-        recordNumber += 1
-        return fields
+        return try finishField(end: true)
+    }
+
+    private func finishField(end: Bool) throws -> Part {
+        guard let text = String(bytes: bytes, encoding: .utf8) else { throw malformed("Fields must be valid UTF-8 text.") }
+        let part = Part(text: state == .start ? nil : text, column: column, endsField: true, endsRecord: end)
+        bytes.removeAll(keepingCapacity: true)
+        state = .start
+        if end {
+            recordNumber += 1
+            column = 0
+            started = false
+        } else {
+            column += 1
+        }
+        return part
     }
 
     private func nextByte() throws -> UInt8? {
