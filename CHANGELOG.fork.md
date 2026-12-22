@@ -2,6 +2,10 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
+## Unreleased
+
+- **Content edits.** A failed row count after an insert or delete no longer reports a failed write or prevents the page from refreshing.
+
 ## 0.1.0-beta.10 · Build 53
 
 - **Smaller download.** The Mac app takes about 69 MiB on disk, down from 114 MiB in Beta 9. It still includes `pg_dump` and `psql` for PostgreSQL 15 through 19.
