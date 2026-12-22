@@ -2,9 +2,12 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
-## Unreleased
+## 0.1.0-beta.11 · Build 54
 
-- **Content edits.** A failed row count after an insert or delete no longer reports a failed write or prevents the page from refreshing.
+- **Schema navigator.** Opening a schema now reads all 17 object categories in one catalog query on one connection. This reduces connection use and speeds up browsing over high-latency connections.
+- **Inserting rows.** Once PostgreSQL saves a row, the insert form closes even if the row count times out. This prevents a misleading error that could lead you to insert the same row twice.
+- **Deleting rows.** The table refreshes after a successful delete, including a cascading delete, even if the row count fails.
+- **Pagination.** If the count is unavailable after an insert, FSPG stays on the current page and leaves the total unknown.
 
 ## 0.1.0-beta.10 · Build 53
 
