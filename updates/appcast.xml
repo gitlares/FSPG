@@ -6,6 +6,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/gitlares/FSPG</link>
     <description>Signed beta updates for FS Postgree on Apple Silicon.</description>
     <item>
+      <title>FS Postgree 0.1.0 Beta 11</title>
+      <description><![CDATA[<p>Open a schema with one catalog query instead of up to 17 parallel lookups. Successful inserts and deletes now refresh the table even when the row count times out.</p>]]></description>
+      <pubDate>Tue, 22 Dec 2026 07:35:27 -0600</pubDate>
+      <sparkle:version>54</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.11/FSPG-0.1.0-beta.11-macos-arm64.zip" sparkle:edSignature="hbolbYyi9j7F7M7F98FJUbt6njJZubBX50S3jPwHDY5G55pLytIzBj+bsTY0xeNov714mQdZHv4M1g+Vc6RJDw==" length="33919358" type="application/octet-stream"></enclosure>
+    </item>
+    <item>
       <title>FS Postgree 0.1.0 Beta 10</title>
       <description><![CDATA[<p>Beta 10 uses about 40% less disk space. Double-click shortened text to read the full value. Large CSV fields stream in chunks, and large PNG diagrams render in strips.</p>]]></description>
       <pubDate>Sat, 12 Dec 2026 02:47:36 -0600</pubDate>
@@ -97,6 +106,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: pvOVxUb3kxaCs8ySq06QyDupziM86TtySsn/FUiACQgIbk3sr3oy4iwkEAbyH9r7wcU3zr4bQVKpXSeNImvqCQ==
-length: 9025
+edSignature: aWu0SSu3SmTtXy9GSz+1LlLYoyBXDy8bZODrTIDvR99JMCDw+I8s//8O59J0KmdT/WWjKdfVEGQFwrj2xmHcAw==
+length: 9850
 -->
