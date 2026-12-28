@@ -6,6 +6,15 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <link>https://github.com/gitlares/FSPG</link>
     <description>Signed beta updates for FS Postgree on Apple Silicon.</description>
     <item>
+      <title>FS Postgree 0.1.0 Beta 12</title>
+      <description><![CDATA[<p>Switch tabs while saving rows without losing drafts or seeing stale data. Deleted rows disappear without waiting for a count. Copy JSON as readable text with Command-C.</p><p>Beta 12 also fixes pagination after inserts, partial metadata loads and misleading maintenance errors.</p>]]></description>
+      <pubDate>Mon, 28 Dec 2026 10:51:35 -0600</pubDate>
+      <sparkle:version>55</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.4</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/gitlares/FSPG/releases/download/v0.1.0-beta.12/FSPG-0.1.0-beta.12-macos-arm64.zip" sparkle:edSignature="sPV1zzAxA06JUj04FpU3V0wrHC65ArbGsJZ2g25lPbR39cJSs0u9hUyzcF4YMtfuBmxaXnBNg3XaIZ9k7vWnAg==" length="33922070" type="application/octet-stream"></enclosure>
+    </item>
+    <item>
       <title>FS Postgree 0.1.0 Beta 11</title>
       <description><![CDATA[<p>Open a schema with one catalog query instead of up to 17 parallel lookups. Successful inserts and deletes now refresh the table even when the row count times out.</p>]]></description>
       <pubDate>Tue, 22 Dec 2026 07:35:27 -0600</pubDate>
@@ -106,6 +115,6 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: aWu0SSu3SmTtXy9GSz+1LlLYoyBXDy8bZODrTIDvR99JMCDw+I8s//8O59J0KmdT/WWjKdfVEGQFwrj2xmHcAw==
-length: 9850
+edSignature: qvAw0SckVizm5mohXpR0+MnfTbtTbRUeoEIyWJmPL7Ewz05z73H3eYe5rSr+WOYV/3Bd6xn2yvwYpA6VVHzZDA==
+length: 10790
 -->
