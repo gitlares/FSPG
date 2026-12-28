@@ -2,6 +2,14 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
+## 0.1.0-beta.13 · Build 56
+
+- **Developer ID signing.** Daniel Lares now signs FSPG, its updater and the bundled PostgreSQL 15–19 tools with an Apple Developer ID Application certificate. The signatures include a secure timestamp.
+- **Updates.** Sparkle continues to verify downloads with the same update key. Beta 12 users can get the signed build from **Check for Updates…** in the FSPG menu.
+- **Installation.** Apple has not notarized this beta. macOS may block the first launch. See [Apple’s installation guidance](https://support.apple.com/en-us/102445).
+
+This release changes how FSPG is signed. It includes all Beta 12 fixes and requires Apple Silicon and macOS 14.4 or later.
+
 ## 0.1.0-beta.12 · Build 55
 
 - **Tabs and drafts.** Switch tabs while a row is being saved or deleted. When you return, the original table shows the updated rows. Your selection and unfinished insert in the other tab stay intact.
