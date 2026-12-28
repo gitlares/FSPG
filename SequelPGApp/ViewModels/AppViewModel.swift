@@ -9,6 +9,7 @@ struct CascadeDeleteContext {
     let pkValues: [(column: String, value: CellValue)]
     let errorMessage: String
     let source: AppViewModel.MainTab
+    var contentTabID: UUID?
 }
 
 /// Constructs the SQL needed to delete a parent row and its direct children
@@ -808,6 +809,7 @@ struct CascadeDeleteBuilder {
         tab.filters = tableVM.filters
         tab.activeFilterSQL = tableVM.activeFilterSQL
         tab.selectedRowIndex = tableVM.selectedRowIndex
+        tab.insertDraft = tableVM.isInsertingRow ? tableVM.newRowValues : nil
         if let result = tableVM.contentResult {
             tab.evictedRowIdentity = nil
             if tab.contentResult == nil, let selected = tab.selectedRowIndex, result.rows.indices.contains(selected) {
@@ -823,6 +825,8 @@ struct CascadeDeleteBuilder {
     private func restoreFromTab(_ tab: ObjectTab) {
         tableVM.setColumns(tab.columns)
         tableVM.contentResult = tab.contentResult
+        tableVM.isInsertingRow = tab.insertDraft != nil
+        tableVM.newRowValues = tab.insertDraft ?? [:]
         tableVM.constraints = tab.constraints
         tableVM.indexes = tab.indexes
         tableVM.triggers = tab.triggers
@@ -902,27 +906,33 @@ struct CascadeDeleteBuilder {
         }
     }
 
-    private func loadTableExtras(_ object: DBObject, tabID: UUID) async {
-        guard object.type == .table else { return }
+    // Catalog permissions can vary by query. Keep successful categories even if a sibling fails.
+    private func loadCategory<T: Sendable>(for tabID: UUID, _ fetch: () async throws -> [T]) async -> [T] {
         do {
-            async let idx = dbClient.listIndexes(schema: object.schema, table: object.name)
-            async let cons = dbClient.listConstraints(schema: object.schema, table: object.name)
-            async let trg = dbClient.listTriggers(schema: object.schema, table: object.name)
-            async let parts = dbClient.listPartitions(schema: object.schema, table: object.name)
-            let (indexes, constraints, triggers, partitions) = try await (idx, cons, trg, parts)
-            guard let index = tabs.firstIndex(where: { $0.id == tabID }) else { return }
-            tabs[index].indexes = indexes
-            tabs[index].constraints = constraints
-            tabs[index].triggers = triggers
-            tabs[index].partitions = partitions
-            if activeTabId == tabID {
-                tableVM.indexes = indexes
-                tableVM.constraints = constraints
-                tableVM.triggers = triggers
-                tableVM.partitions = partitions
-            }
+            return try await fetch()
         } catch {
             if activeTabId == tabID { errorMessage = error.localizedDescription }
+            return []
+        }
+    }
+
+    private func loadTableExtras(_ object: DBObject, tabID: UUID) async {
+        guard object.type == .table else { return }
+        async let idx = loadCategory(for: tabID) { try await dbClient.listIndexes(schema: object.schema, table: object.name) }
+        async let cons = loadCategory(for: tabID) { try await dbClient.listConstraints(schema: object.schema, table: object.name) }
+        async let trg = loadCategory(for: tabID) { try await dbClient.listTriggers(schema: object.schema, table: object.name) }
+        async let parts = loadCategory(for: tabID) { try await dbClient.listPartitions(schema: object.schema, table: object.name) }
+        let (indexes, constraints, triggers, partitions) = await (idx, cons, trg, parts)
+        guard let index = tabs.firstIndex(where: { $0.id == tabID }) else { return }
+        tabs[index].indexes = indexes
+        tabs[index].constraints = constraints
+        tabs[index].triggers = triggers
+        tabs[index].partitions = partitions
+        if activeTabId == tabID {
+            tableVM.indexes = indexes
+            tableVM.constraints = constraints
+            tableVM.triggers = triggers
+            tableVM.partitions = partitions
         }
     }
 
@@ -1789,16 +1799,11 @@ struct CascadeDeleteBuilder {
     }
 
     private func executeContentSelectionMutation(_ sql: String, revision: UUID) async {
+        guard let object = navigatorVM.selectedObject, tableVM.contentResult?.revision == revision else { return }
+        let tabID = activeTabId
         switch await performRowMutation(sql: sql) {
         case .success:
-            guard tableVM.contentResult?.revision == revision else { return }
-            clearSelectedRow()
-            tableVM.approximateRowCount = nil
-            if let activeTabId, let object = navigatorVM.selectedObject {
-                cancelRowCountLoad(for: activeTabId)
-                loadRowCountIfNeeded(for: activeTabId, object: object)
-            }
-            await loadContentPage()
+            await refreshContentAfterWrite(object, tabID: tabID)
         case .error(let message), .foreignKeyViolation(let message):
             errorMessage = message
         }
@@ -1837,17 +1842,18 @@ struct CascadeDeleteBuilder {
             return
         }
 
+        let tabID = activeTabId
         switch await performRowMutation(sql: sql) {
         case .success:
-            clearSelectedRow()
-            await refreshContentAfterWrite(object)
+            await refreshContentAfterWrite(object, tabID: tabID)
         case .foreignKeyViolation(let msg):
             cascadeDeleteContext = CascadeDeleteContext(
                 schema: object.schema,
                 table: object.name,
                 pkValues: Self.collectPKValues(pkColumns: pkColumns, resultColumns: result.columns, originalRow: originalRow),
                 errorMessage: msg,
-                source: .content
+                source: .content,
+                contentTabID: tabID
             )
         case .error(let msg):
             errorMessage = msg
@@ -1916,6 +1922,7 @@ struct CascadeDeleteBuilder {
     }
 
     func commitInsertRow() async {
+        let tabID = activeTabId
         guard let object = navigatorVM.selectedObject,
               object.type == .table
         else { return }
@@ -1975,24 +1982,48 @@ struct CascadeDeleteBuilder {
             return
         }
 
-        clearSelectedRow()
-        tableVM.isInsertingRow = false
-        tableVM.newRowValues = [:]
-        await refreshContentAfterWrite(object, showLastPage: true)
+        await refreshContentAfterWrite(object, tabID: tabID, showLastPage: true)
     }
 
-    // A failed count must never turn a committed write into a retryable error.
-    private func refreshContentAfterWrite(_ object: DBObject, showLastPage: Bool = false) async {
-        let tabID = activeTabId
-        if let tabID { cancelRowCountLoad(for: tabID) }
-        tableVM.approximateRowCount = nil
-        let count = try? await dbClient.getApproximateRowCount(schema: object.schema, table: object.name)
+    // Invalidate the original snapshot before suspending. Switching tabs at any
+    // point after a committed write must never restore the pre-write rows.
+    func refreshContentAfterWrite(
+        _ object: DBObject, tabID: UUID?, showLastPage: Bool = false, maintenance: Bool = false
+    ) async {
+        if let tabID {
+            guard let index = tabs.firstIndex(where: { $0.id == tabID && $0.dbObject == object }) else { return }
+            cancelRowCountLoad(for: tabID)
+            tabs[index].contentResult = nil
+            tabs[index].approximateRowCount = nil
+            tabs[index].contentPageLimitReached = false
+            tabs[index].selectedRowIndex = nil
+            tabs[index].evictedRowIdentity = nil
+            if showLastPage { tabs[index].insertDraft = nil }
+        }
         guard activeTabId == tabID, navigatorVM.selectedObject == object else { return }
-        tableVM.approximateRowCount = count
-        if showLastPage, count != nil {
+        invalidateContentLoads()
+        let generation = contentLoadGeneration
+        clearSelectedRow()
+        if showLastPage { cancelInsertRow() }
+        tableVM.contentResult = nil
+        tableVM.approximateRowCount = nil
+        tableVM.contentPageLimitReached = false
+
+        // Only an insert needs the count to decide which page to load.
+        if let tabID {
+            loadRowCountIfNeeded(for: tabID, object: object)
+            if showLastPage { await rowCountTasks[tabID]?.value }
+        } else {
+            let count = try? await dbClient.getApproximateRowCount(schema: object.schema, table: object.name)
+            guard generation == contentLoadGeneration, navigatorVM.selectedObject == object else { return }
+            tableVM.approximateRowCount = count
+        }
+        guard generation == contentLoadGeneration, activeTabId == tabID,
+              navigatorVM.selectedObject == object else { return }
+        if showLastPage, tableVM.approximateRowCount != nil {
             tableVM.currentPage = max(0, tableVM.totalPages - 1)
         }
-        await loadContentPage()
+        if !maintenance || selectedTab == .content { await loadContentPage() }
     }
 
     func cancelInsertRow() {
@@ -2083,6 +2114,8 @@ struct CascadeDeleteBuilder {
     func executeCascadeDelete() async {
         guard let ctx = cascadeDeleteContext else { return }
         let source = ctx.source
+        let tabID = ctx.contentTabID ?? activeTabId
+        let target = tabs.first(where: { $0.id == tabID })?.dbObject ?? navigatorVM.selectedObject
         cascadeDeleteContext = nil
 
         let builder = CascadeDeleteBuilder(schema: ctx.schema, table: ctx.table, pkValues: ctx.pkValues)
@@ -2117,14 +2150,10 @@ struct CascadeDeleteBuilder {
                 throw error
             }
             queryHistoryVM.logQuery(sql: deleteSQL, source: .system, success: true)
-            clearSelectedRow()
-
-            // Refresh data based on source tab
-            if source == .content {
-                if let object = navigatorVM.selectedObject {
-                    await refreshContentAfterWrite(object)
-                }
+            if source == .content, let target, target.schema == ctx.schema, target.name == ctx.table {
+                await refreshContentAfterWrite(target, tabID: tabID)
             } else if source == .query {
+                clearSelectedRow()
                 await executeQuery(queryVM.queryText)
             }
         } catch let error as AppError {

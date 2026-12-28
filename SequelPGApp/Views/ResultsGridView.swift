@@ -59,7 +59,7 @@ private enum FieldEditorKindResolved {
 enum GridClipboard {
     static func tabSeparated(_ rows: [[CellValue]], header: [String] = []) -> String {
         func field(_ value: String) -> String {
-            if value.contains(where: { $0 == "\t" || $0 == "\"" || $0.isNewline }) {
+            if value.hasPrefix("\"") || value.contains(where: { $0 == "\t" || $0.isNewline }) {
                 return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
             }
             return value
@@ -1093,7 +1093,15 @@ struct DataGridView: NSViewRepresentable {
                     return
                 }
             }
+            window?.makeFirstResponder(self)
             super.mouseDown(with: event)
+        }
+
+        override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
+            if item.action == #selector(copy(_:)) {
+                return selectedRow >= 0 && (delegate as? Coordinator)?.parent.onCopyRows != nil
+            }
+            return super.validateUserInterfaceItem(item)
         }
 
         @objc func copy(_ sender: Any?) {

@@ -2,6 +2,13 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
+## Unreleased
+
+- Copying one or more rows preserves readable JSON. Fields with tabs, line breaks or an opening quote remain escaped.
+- Switching tabs during a write keeps the other tab's selection and draft intact. Deletes refresh rows without waiting for a count.
+- Maintenance commands remain successful if counting rows fails. Inserts can reach a new last page after an empty page.
+- Structure keeps available indexes, constraints, triggers and partitions if one metadata request fails.
+
 ## 0.1.0-beta.11 · Build 54
 
 - **Schema navigator.** Opening a schema now reads all 17 object categories in one catalog query on one connection. This reduces connection use and speeds up browsing over high-latency connections.
