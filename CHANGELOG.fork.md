@@ -2,12 +2,14 @@
 
 Changes specific to [FS Postgree (FSPG)](https://github.com/gitlares/FSPG). For inherited releases, see the [upstream changelog](docs/upstream-changelog.md).
 
-## Unreleased
+## 0.1.0-beta.12 · Build 55
 
-- Copying one or more rows preserves readable JSON. Fields with tabs, line breaks or an opening quote remain escaped.
-- Switching tabs during a write keeps the other tab's selection and draft intact. Deletes refresh rows without waiting for a count.
-- Maintenance commands remain successful if counting rows fails. Inserts can reach a new last page after an empty page.
-- Structure keeps available indexes, constraints, triggers and partitions if one metadata request fails.
+- **Tabs and drafts.** Switch tabs while a row is being saved or deleted. When you return, the original table shows the updated rows. Your selection and unfinished insert in the other tab stay intact.
+- **Faster deletes.** The table refreshes as soon as PostgreSQL confirms a deletion, even while the new row count is still loading.
+- **Maintenance history.** A successful maintenance command appears once as successful, even if the follow-up row count times out.
+- **Pagination.** After reaching an empty page, inserting a row can now take you to the new last page.
+- **Structure.** If one metadata query fails, the other indexes, constraints, triggers and partitions remain visible.
+- **Copying rows.** Command-C works after clicking a row, and Copy is disabled when nothing is selected. JSON stays readable. Fields with tabs, line breaks or a leading quote remain escaped.
 
 ## 0.1.0-beta.11 · Build 54
 
